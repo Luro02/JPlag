@@ -49,14 +49,7 @@ public final class FileUtils {
      * @throws IOException If the file does not exist for is not readable
      */
     public static BufferedReader openFileReader(Path file, boolean isSubmissionFile) throws IOException {
-        Charset charset;
-        if (isSubmissionFile && Objects.nonNull(userSpecifiedCharset)) {
-            charset = userSpecifiedCharset;
-        } else {
-            try (InputStream stream = new BufferedInputStream(Files.newInputStream(file))) {
-                charset = detectCharset(stream);
-            }
-        }
+        Charset charset = isSubmissionFile && Objects.nonNull(userSpecifiedCharset) ? userSpecifiedCharset : detectCharset(file);
 
         BufferedReader reader = new BufferedReader(new InputStreamReader(Files.newInputStream(file), charset));
         removeBom(reader, charset);
