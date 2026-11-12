@@ -120,11 +120,14 @@ public class SubmissionSet {
             baseCodeSubmission.normalize();
         }
         ProgressBar progressBar = ProgressBarLogger.createProgressBar(ProgressBarType.TOKEN_SEQUENCE_NORMALIZATION, submissions.size());
-        submissions.parallelStream().forEach(submission -> {
-            submission.normalize();
-            progressBar.step();
-        });
-        progressBar.dispose();
+        try {
+            submissions.parallelStream().forEach(submission -> {
+                submission.normalize();
+                progressBar.step();
+            });
+        } finally {
+            progressBar.dispose();
+        }
         long durationInMilliseconds = System.currentTimeMillis() - startTimeMillis;
         tokenizationDuration.addAndGet(durationInMilliseconds);
     }
@@ -167,9 +170,11 @@ public class SubmissionSet {
 
         ProgressBar progressBar = ProgressBarLogger.createProgressBar(ProgressBarType.PARSING, submissions.size());
 
-        parseSubmissionsInParallel(submissions, progressBar);
-
-        progressBar.dispose();
+        try {
+            parseSubmissionsInParallel(submissions, progressBar);
+        } finally {
+            progressBar.dispose();
+        }
 
         int validSubmissions = submissions.size() - errors.get();
         logger.debug("{} submissions parsed successfully!", validSubmissions);
