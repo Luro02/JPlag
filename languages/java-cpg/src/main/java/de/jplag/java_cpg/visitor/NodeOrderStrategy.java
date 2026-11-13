@@ -57,7 +57,8 @@ public class NodeOrderStrategy implements IStrategy<Node> {
     }
 
     @Override
-    public @NotNull Iterator<Node> getIterator(Node node) {
+    @NotNull
+    public Iterator<Node> getIterator(Node node) {
         return switch (node) {
             case TranslationResult translationResult -> {
                 this.methodOrder = new MethodOrderStrategy().setupMethodCallGraphOrder(translationResult);
@@ -89,11 +90,11 @@ public class NodeOrderStrategy implements IStrategy<Node> {
         return Stream.<Node>ofNullable(statement).iterator();
     }
 
-    private Iterator<Node> walkTranslationUnit(TranslationUnitDeclaration tu) {
+    private static Iterator<Node> walkTranslationUnit(TranslationUnitDeclaration tu) {
         return getTopLevelRecords(tu).stream().<Node>map(record -> record).iterator();
     }
 
-    private Iterator<Node> walkComponent(Component component) {
+    private static Iterator<Node> walkComponent(Component component) {
         var files = component.getTranslationUnits().stream()
                 .collect(Collectors.partitioningBy(tu -> getTopLevelRecords(tu).stream().anyMatch(NodeOrderStrategy::isMainClass)));
 
@@ -104,7 +105,7 @@ public class NodeOrderStrategy implements IStrategy<Node> {
         return recordDeclaration.getMethods().stream().anyMatch(NodeOrderStrategy::isMainMethod);
     }
 
-    private List<RecordDeclaration> getTopLevelRecords(Node node) {
+    private static List<RecordDeclaration> getTopLevelRecords(Node node) {
         List<RecordDeclaration> result = new ArrayList<>();
         Deque<Node> declarations = new ArrayDeque<>(List.of(node));
         while (!declarations.isEmpty()) {
@@ -119,8 +120,12 @@ public class NodeOrderStrategy implements IStrategy<Node> {
                 }
                 default -> List.of();
             };
-            children.stream().filter(Objects::nonNull).forEach(declarations::addLast);
 
+            for (Node child : children) {
+                if (child != null) {
+                    declarations.addLast(child);
+                }
+            }
         }
         return result;
     }
