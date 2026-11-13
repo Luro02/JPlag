@@ -206,7 +206,7 @@ class TokenLocationTest {
     }
 
     /**
-     * Traversal currently skips catch clauses, so exercise their closing token directly.
+     * Catch closing tokens must cover only the closing brace.
      * @throws Exception if the fixture cannot be read or parsed
      */
     @Test
