@@ -93,27 +93,32 @@ import de.fraunhofer.aisec.cpg.graph.statements.expressions.ConstructExpression;
 import de.fraunhofer.aisec.cpg.graph.statements.expressions.LambdaExpression;
 import de.fraunhofer.aisec.cpg.graph.statements.expressions.NewArrayExpression;
 import de.fraunhofer.aisec.cpg.graph.statements.expressions.UnaryOperator;
+import de.jplag.java_cpg.transformation.ProvenanceTracker;
 
 /**
  * This class translates {@link Node}s into {@link CpgToken}s.
  */
 public class CpgTokenizer {
+    private final ProvenanceTracker provenanceTracker;
     private final Function<Path, Path> originalPath;
     private final Map<Block, BlockKind> blockKinds;
 
     /**
      * Creates a new {@link CpgTokenizer}.
+     * @param provenanceTracker the {@link ProvenanceTracker} that contains the provenance for the nodes
      */
-    public CpgTokenizer() {
-        this(Function.identity());
+    public CpgTokenizer(ProvenanceTracker provenanceTracker) {
+        this(provenanceTracker, Function.identity());
     }
 
     /**
      * Creates a tokenizer that maps CPG locations to the input source paths.
+     * @param provenanceTracker the transformations associated with graph nodes
      * @param originalPath resolves paths reported by CPG
      */
-    public CpgTokenizer(Function<Path, Path> originalPath) {
+    public CpgTokenizer(ProvenanceTracker provenanceTracker, Function<Path, Path> originalPath) {
         this.originalPath = originalPath;
+        this.provenanceTracker = provenanceTracker;
         this.blockKinds = new IdentityHashMap<>();
     }
 
@@ -197,7 +202,7 @@ public class CpgTokenizer {
             default -> null;
         };
 
-        return Optional.ofNullable(type).flatMap(tokenType -> CpgToken.fromNode(tokenType, node, false, originalPath));
+        return Optional.ofNullable(type).flatMap(tokenType -> CpgToken.fromNode(tokenType, node, false, provenanceTracker.get(node), originalPath));
     }
 
     /**
@@ -221,7 +226,7 @@ public class CpgTokenizer {
             default -> null;
         };
 
-        return Optional.ofNullable(type).flatMap(tokenType -> CpgToken.fromNode(tokenType, node, true, originalPath));
+        return Optional.ofNullable(type).flatMap(tokenType -> CpgToken.fromNode(tokenType, node, true, provenanceTracker.get(node), originalPath));
     }
 
     private enum BlockKind {

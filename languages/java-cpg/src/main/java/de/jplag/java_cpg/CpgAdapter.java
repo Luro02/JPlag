@@ -186,7 +186,7 @@ public class CpgAdapter {
             TranslationConfiguration.Builder configBuilder = new TranslationConfiguration.Builder().inferenceConfiguration(inferenceConfiguration)
                     .sourceLocations(sources.originalPaths.keySet().stream().map(Path::toFile).toArray(File[]::new))
                     .registerLanguage(new JavaLanguage())
-                    .configurePass(getKClass(TokenizationPass.class), new TokenizationPass.Configuration(sources::originalPath));
+                    .configurePass(getKClass(TokenizationPass.class), new TokenizationPass.Configuration(sources::originalPath, mutationContext));
 
             configBuilder.configurePass(getKClass(PrepareTransformationPass.class), snapshot.forPhase(ExecutionPhase.OBLIGATORY, mutationContext));
             configBuilder.configurePass(getKClass(AstTransformationPass.class), snapshot.forPhase(ExecutionPhase.AST_TRANSFORM, mutationContext));
