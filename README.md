@@ -190,6 +190,11 @@ Frequency Analysis
                         The function for frequency-based match weighting, one
                           of: PROPORTIONAL, LINEAR, QUADRATIC, SIGMOID
                           (default: SIGMOID).
+
+Normalization Analysis
+      --normalization-analysis
+                        Run with optional normalizations disabled and enabled;
+                          report the enabled configuration.
 Languages:
   c
   cpp
