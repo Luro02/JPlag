@@ -3,6 +3,7 @@ package de.jplag.reporting.reportobject;
 import static de.jplag.reporting.reportobject.mapper.SubmissionNameToIdMapper.buildSubmissionNameToIdMap;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -28,6 +29,7 @@ import de.jplag.exceptions.FileException;
 import de.jplag.options.JPlagOptions;
 import de.jplag.reporting.jsonfactory.BaseCodeReportWriter;
 import de.jplag.reporting.jsonfactory.ComparisonReportWriter;
+import de.jplag.reporting.jsonfactory.NormalizationReportWriter;
 import de.jplag.reporting.reportobject.mapper.ClusteringResultMapper;
 import de.jplag.reporting.reportobject.mapper.MetricMapper;
 import de.jplag.reporting.reportobject.model.Cluster;
@@ -100,7 +102,8 @@ public class ReportObjectFactory {
             logger.info("Start writing report...");
             buildSubmissionToIdMap(result);
 
-            copySubmissionFilesToReport(result);
+            Map<Path, Map<Path, String>> archivedFiles = copySubmissionFilesToReport(result);
+            writeNormalizationReport(result, archivedFiles);
 
             writeComparisons(result);
 
@@ -124,12 +127,14 @@ public class ReportObjectFactory {
         submissionToIdFunction = (Submission submission) -> submissionNameToIdMap.get(submission.getName());
     }
 
-    private void copySubmissionFilesToReport(JPlagResult result) throws FileException {
+    private Map<Path, Map<Path, String>> copySubmissionFilesToReport(JPlagResult result) throws FileException {
+        Map<Path, Map<Path, String>> archivedFiles = new HashMap<>();
         logger.info("Start to export results...");
         List<JPlagComparison> comparisons = result.getComparisons(result.getOptions().maximumNumberOfComparisons());
         Set<Submission> submissions = getSubmissions(comparisons);
         Language language = result.getOptions().language();
         for (Submission submission : submissions) {
+            Path submissionRoot = submission.getRoot().toAbsolutePath().normalize();
             for (Path file : submission.getFiles()) {
                 RelativePath filePath = FilePathUtil.getRelativeSubmissionPath(file, submission, submissionToIdFunction);
                 RelativePath resultPath = SUBMISSIONS_ROOT_PATH.resolve(filePath);
@@ -140,8 +145,12 @@ public class ReportObjectFactory {
                 } catch (IOException e) {
                     throw new FileException(e);
                 }
+                if (result.getNormalizationAnalysis().isPresent() && Files.isRegularFile(fileToCopy)) {
+                    archivedFiles.computeIfAbsent(submissionRoot, _ -> new HashMap<>()).put(file.toAbsolutePath().normalize(), filePath.toString());
+                }
             }
         }
+        return archivedFiles;
     }
 
     private Path getFileToCopy(Language language, Path file) {
@@ -151,6 +160,19 @@ public class ReportObjectFactory {
     private void writeComparisons(JPlagResult result) {
         ComparisonReportWriter comparisonReportWriter = new ComparisonReportWriter(submissionToIdFunction, this.resultWriter);
         submissionNameToNameToComparisonFileName = comparisonReportWriter.writeComparisonReports(result);
+    }
+
+    private void writeNormalizationReport(JPlagResult result, Map<Path, Map<Path, String>> archivedFiles) {
+        result.getNormalizationAnalysis().ifPresent(analysis -> {
+            Set<Submission> submissions = getSubmissions(result.getComparisons(result.getOptions().maximumNumberOfComparisons()));
+            Map<Path, String> submissionIds = new HashMap<>();
+            for (Submission submission : submissions) {
+                Path submissionRoot = submission.getRoot().toAbsolutePath().normalize();
+                submissionIds.put(submissionRoot, submissionToIdFunction.apply(submission));
+            }
+            NormalizationReportWriter normalizationReportWriter = new NormalizationReportWriter(resultWriter);
+            normalizationReportWriter.write(analysis, submissionIds, archivedFiles);
+        });
     }
 
     private void writeBaseCodeReport(JPlagResult result) {

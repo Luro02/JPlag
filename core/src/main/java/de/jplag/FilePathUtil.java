@@ -27,7 +27,7 @@ public final class FilePathUtil {
         if (file.equals(submission.getRoot())) {
             return RelativePath.of(submissionToIdFunction.apply(submission), submissionToIdFunction.apply(submission));
         }
-        return RelativePath.of(submissionToIdFunction.apply(submission), submission.getRoot().relativize(file).toString());
+        return RelativePath.of(submissionToIdFunction.apply(submission)).resolve(RelativePath.of(submission.getRoot().relativize(file)));
     }
 
     /**

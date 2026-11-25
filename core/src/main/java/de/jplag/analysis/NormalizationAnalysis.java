@@ -24,7 +24,10 @@ public final class NormalizationAnalysis {
      * @throws ExitException if a configuration fails
      */
     public static JPlagResult run(NormalizableLanguage language, JPlagOptions options) throws ExitException {
-        return analyze(language, options).reportingRun().result();
+        Result analysis = analyze(language, options);
+        JPlagResult result = analysis.reportingRun().result();
+        result.setNormalizationAnalysis(NormalizationSnapshot.from(analysis));
+        return result;
     }
 
     /**
