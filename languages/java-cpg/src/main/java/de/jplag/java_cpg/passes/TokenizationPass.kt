@@ -34,8 +34,7 @@ class TokenizationPass(ctx: TranslationContext) : TranslationResultPass(ctx) {
     override fun accept(translationResult: TranslationResult) {
         tokenList.clear()
 
-        val tracker = configuration.mutationContext.provenanceTracker
-        val listener = CpgTokenizer(tracker, configuration.originalPath)
+        val listener = CpgTokenizer(configuration.mutationContext, configuration.originalPath)
 
         strategy.walk(
             translationResult,
