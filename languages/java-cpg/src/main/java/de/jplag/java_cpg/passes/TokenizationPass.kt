@@ -10,31 +10,32 @@ import de.jplag.java_cpg.visitor.NodeOrderStrategy
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
+internal fun TranslationResultPass.tokenize(result: TranslationResult): List<Token> {
+    val mutationContext = requireNotNull(passConfig<GraphMutationPassConfiguration>()).mutationContext
+    val tokens = ArrayList<Token>()
+    val listener = CpgTokenizer(mutationContext)
+    NodeOrderStrategy().walk(
+        result,
+        { node -> listener.visit(node).ifPresent(tokens::add) },
+        { node -> listener.exit(node).ifPresent(tokens::add) }
+    )
+    return tokens
+}
+
 /**
  * This pass tokenizes the [TranslationResult].
  */
 @DependsOn(CpgTransformationPass::class)
 class TokenizationPass(ctx: TranslationContext) : TranslationResultPass(ctx) {
 
-    private val tokenList = ArrayList<Token>()
+    private var tokenList = emptyList<Token>()
 
     override fun cleanup() {
         logger.info("Found %d tokens".format(tokenList.size))
     }
 
-    private val strategy = NodeOrderStrategy()
-
     override fun accept(translationResult: TranslationResult) {
-        tokenList.clear()
-
-        val mutationContext = requireNotNull(passConfig<GraphMutationPassConfiguration>()).mutationContext
-        val listener = CpgTokenizer(mutationContext)
-
-        strategy.walk(
-            translationResult,
-            { node -> listener.visit(node).ifPresent(tokenList::add) },
-            { node -> listener.exit(node).ifPresent(tokenList::add) }
-        )
+        tokenList = tokenize(translationResult)
         translationResult.scratch["tokenList"] = tokenList
     }
 
