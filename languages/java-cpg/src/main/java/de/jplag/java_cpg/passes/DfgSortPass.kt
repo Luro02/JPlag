@@ -1,6 +1,7 @@
 package de.jplag.java_cpg.passes
 
 import de.fraunhofer.aisec.cpg.TranslationContext
+import de.fraunhofer.aisec.cpg.TranslationResult
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.declarations.*
 import de.fraunhofer.aisec.cpg.graph.edge.Properties
@@ -9,7 +10,7 @@ import de.fraunhofer.aisec.cpg.graph.statements.expressions.*
 import de.fraunhofer.aisec.cpg.graph.types.IncompleteType
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker
 import de.fraunhofer.aisec.cpg.passes.EvaluationOrderGraphPass
-import de.fraunhofer.aisec.cpg.passes.TranslationUnitPass
+import de.fraunhofer.aisec.cpg.passes.TranslationResultPass
 import de.fraunhofer.aisec.cpg.passes.configuration.DependsOn
 import de.fraunhofer.aisec.cpg.processing.strategy.Strategy
 import de.jplag.java_cpg.token.CpgTokenType
@@ -18,6 +19,7 @@ import de.jplag.java_cpg.transformation.TransformationException
 import de.jplag.java_cpg.transformation.matching.edges.CpgNthEdge
 import de.jplag.java_cpg.transformation.matching.edges.Edges.BLOCK__STATEMENTS
 import de.jplag.java_cpg.transformation.matching.pattern.PatternUtil.desc
+import de.jplag.java_cpg.transformation.operations.GraphMutationContext
 import de.jplag.java_cpg.transformation.operations.RemoveOperation
 import de.jplag.java_cpg.transformation.operations.TransformationUtil
 import de.jplag.java_cpg.visitor.NodeOrderStrategy
@@ -31,19 +33,29 @@ import java.util.*
  * the DFG. The original DFG of the CPG library is reset.
  */
 @DependsOn(EvaluationOrderGraphPass::class)
-class DfgSortPass(ctx: TranslationContext) : TranslationUnitPass(ctx) {
+class DfgSortPass(ctx: TranslationContext) : TranslationResultPass(ctx) {
 
-    private val mutationContext
-        get() = requireNotNull(passConfig<GraphMutationPassConfiguration>()) {
+    override fun accept(result: TranslationResult) {
+        val mutationContext = requireNotNull(passConfig<GraphMutationPassConfiguration>()) {
             "DfgSortPass requires translation-owned graph mutation state"
         }.mutationContext
 
+        for (unit in result.components.flatMap { it.translationUnits }) {
+            // Keep dependency analysis and its assignment cache local to each translation unit.
+            DfgUnitSorter(mutationContext).sort(unit)
+        }
+    }
+
+    override fun cleanup() {}
+}
+
+private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
     private var state: State = State()
     private var stateSafe: MutableMap<Node, State?> = HashMap()
     private val assignments: MutableMap<Pair<Expression, ValueDeclaration>, Assignment> = HashMap()
     private val logger: Logger = LoggerFactory.getLogger(DfgSortPass::class.java)
 
-    override fun accept(tu: TranslationUnitDeclaration) {
+    fun sort(tu: TranslationUnitDeclaration) {
         val functions = tu.functions.filter { it.body != null && it.name.localName.isNotEmpty() }
         functions.forEach { calculateVariableDependencies(it) }
     }
@@ -952,9 +964,6 @@ class DfgSortPass(ctx: TranslationContext) : TranslationUnitPass(ctx) {
         state.registerAssignment(assignment, node)
     }
 
-
-    override fun cleanup() {
-    }
 
     /**
      * This class saves all data concerning the visibility and usage of variables at a statement in a method.
