@@ -39,8 +39,8 @@ public class JTokenizationPass extends TranslationResultPass {
     public void accept(TranslationResult translationResult) {
         tokenList.clear();
 
-        var tracker = Objects.requireNonNull(this.<GraphMutationPassConfiguration>passConfig()).getMutationContext().getProvenanceTracker();
-        var tokenizer = new CpgTokenizer(tracker);
+        var mutationContext = Objects.requireNonNull(this.<GraphMutationPassConfiguration>passConfig()).getMutationContext();
+        var tokenizer = new CpgTokenizer(mutationContext);
 
         strategy.walk(translationResult, node -> tokenizer.visit(node).ifPresent(tokenList::add),
                 node -> tokenizer.exit(node).ifPresent(tokenList::add));

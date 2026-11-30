@@ -29,7 +29,6 @@ public final class ReplaceOperation<T extends Node, R extends Node> extends Grap
 
     private final NodePattern<? extends R> newChildPattern;
     private final boolean disconnectEog;
-    private final boolean inheritProvenance;
 
     /**
      * Constructs a new ReplaceOperation.
@@ -37,14 +36,12 @@ public final class ReplaceOperation<T extends Node, R extends Node> extends Grap
      * @param edge edge of which the target shall be replaced
      * @param newChildPattern replacement node
      * @param disconnectEog if true, the replaced element is inserted into the EOG graph at the target
-     * @param inheritProvenance whether the replacement is newly created and should inherit the replaced node's history
      */
     public ReplaceOperation(NodePattern<? extends T> parentPattern, CpgEdge<T, R> edge, NodePattern<? extends R> newChildPattern,
-            boolean disconnectEog, boolean inheritProvenance) {
+            boolean disconnectEog) {
         super(parentPattern, edge);
         this.newChildPattern = newChildPattern;
         this.disconnectEog = disconnectEog;
-        this.inheritProvenance = inheritProvenance;
     }
 
     @Override
@@ -68,14 +65,7 @@ public final class ReplaceOperation<T extends Node, R extends Node> extends Grap
             newTarget.setLocation(oldTarget.getLocation());
         }
         edge.setter().accept(parent, newTarget);
-        var tracker = mutationContext.getProvenanceTracker();
-        tracker.record(parent);
         if (edge.isAst()) {
-            // Moved subtrees keep their own history, not that of the node they displace.
-            if (inheritProvenance) {
-                tracker.inherit(oldTarget, newTarget);
-            }
-            tracker.recordSubtree(newTarget);
             TransformationUtil.moveToParentScope(ctx, parent, newTarget);
         }
 
@@ -101,14 +91,13 @@ public final class ReplaceOperation<T extends Node, R extends Node> extends Grap
      * @return the replace operation
      */
     public <T2 extends Node> ReplaceOperation<T2, R> fromWildcardMatch(NodePattern<? extends T2> pattern, CpgEdge<T2, R> edge) {
-        return new ReplaceOperation<>(pattern, edge, this.newChildPattern, this.disconnectEog, this.inheritProvenance);
+        return new ReplaceOperation<>(pattern, edge, this.newChildPattern, this.disconnectEog);
     }
 
     @Override
     public GraphOperation instantiateAnyOfNEdge(Match match) {
         AnyOfNEdge<T, R> any1ofNEdge = (AnyOfNEdge<T, R>) edge;
-        return new ReplaceOperation<>(parentPattern, match.getEdge(this.parentPattern, any1ofNEdge), newChildPattern, this.disconnectEog,
-                this.inheritProvenance);
+        return new ReplaceOperation<>(parentPattern, match.getEdge(this.parentPattern, any1ofNEdge), newChildPattern, this.disconnectEog);
     }
 
 }

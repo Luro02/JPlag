@@ -45,17 +45,14 @@ public record CreateNodeOperation<N extends Node>(GraphPattern sourceGraph, Role
     @Override
     public void resolveAndApply(Match match, TranslationContext ctx, GraphMutationContext mutationContext) {
         N newNode = PatternUtil.instantiate(pattern);
-        var tracker = mutationContext.getProvenanceTracker();
         if (sourceLocationRole != null) {
             Node original = match.get(sourceGraph.getPattern(sourceLocationRole));
             newNode.setLocation(original.getLocation());
-            tracker.inherit(original, newNode);
         }
         if (tokenIdentityRole != null) {
             Node original = match.get(sourceGraph.getPattern(tokenIdentityRole));
             mutationContext.getTokenIdentities().inherit(original, newNode);
         }
-        tracker.record(newNode);
         match.register(pattern, newNode);
 
         if (scopedNodeClasses.contains(newNode.getClass())) {

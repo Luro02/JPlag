@@ -12,16 +12,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.SequencedSet;
 
 import org.junit.jupiter.api.Test;
 
 import de.jplag.IdentityAwareToken;
-import de.jplag.Provenance;
-import de.jplag.ProvenanceAwareToken;
 import de.jplag.Token;
 import de.jplag.TokenType;
 
@@ -36,11 +32,11 @@ class NormalizationSnapshotTest {
 
     @Test
     void legacyKeysUseExactNormalizedRegionsAndAllowDuplicates() {
-        var declaration = new TypeOnlyToken(DECLARATION_TYPE, DECLARATION, "original");
-        var unrelatedCall = new TypeOnlyToken(DECLARATION_TYPE, CALL, "original");
+        var declaration = new TypeOnlyToken(DECLARATION_TYPE, DECLARATION);
+        var unrelatedCall = new TypeOnlyToken(DECLARATION_TYPE, CALL);
         var equivalentPath = SOURCE.resolveSibling(Path.of("nested", "..", SOURCE.getFileName().toString()));
         var overlappingRegion = new SourceRegion(SOURCE, 2, 3, 2, 10);
-        var streams = streams(List.of(declaration, unrelatedCall), List.of(new TypeOnlyToken(CALL_TYPE, DECLARATION, "rewritten"),
+        var streams = streams(List.of(declaration, unrelatedCall), List.of(new TypeOnlyToken(CALL_TYPE, DECLARATION),
                 token(equivalentPath, DECLARATION), token(overlappingRegion), token(OTHER_DECLARATION)));
         var original = streams.getFirst().tokens();
         var changed = streams.getLast().tokens();
@@ -56,9 +52,9 @@ class NormalizationSnapshotTest {
     }
 
     @Test
-    void identityKeysSurviveReorderingAndChangesToRegionTypeAndProvenance() {
+    void identityKeysSurviveReorderingAndChangesToRegionAndType() {
         var streams = streams(List.of(Token.fileEnd(SOURCE.toFile()), identityToken(DECLARATION, "first"), identityToken(DECLARATION, "second")),
-                List.of(identityToken(DECLARATION, "second"), new IdentityToken(CALL_TYPE, OTHER_DECLARATION, "first", "rewritten")));
+                List.of(identityToken(DECLARATION, "second"), new IdentityToken(CALL_TYPE, OTHER_DECLARATION, "first")));
         var original = streams.getFirst().tokens();
         var changed = streams.getLast().tokens();
 
@@ -70,7 +66,6 @@ class NormalizationSnapshotTest {
         assertNull(original.getFirst().correspondenceKey());
         assertEquals("call", changed.get(1).type());
         assertEquals(OTHER_DECLARATION, changed.get(1).region());
-        assertEquals(List.of("rewritten"), changed.get(1).transformations());
     }
 
     @Test
@@ -149,29 +144,22 @@ class NormalizationSnapshotTest {
     }
 
     private static Token identityToken(SourceRegion region, String identity) {
-        return new IdentityToken(DECLARATION_TYPE, region, identity, "original");
+        return new IdentityToken(DECLARATION_TYPE, region, identity);
     }
 
-    private static final class IdentityToken extends Token implements IdentityAwareToken, ProvenanceAwareToken {
+    private static final class IdentityToken extends Token implements IdentityAwareToken {
         private final String identity;
-        private final String transformationName;
 
-        private IdentityToken(TokenType type, SourceRegion region, String identity, String transformationName) {
+        private IdentityToken(TokenType type, SourceRegion region, String identity) {
             super(type, region == null ? null : region.file().toFile(), region == null ? Token.NO_VALUE : region.startLine(),
                     region == null ? Token.NO_VALUE : region.startColumn(), region == null ? Token.NO_VALUE : region.endLine(),
                     region == null ? Token.NO_VALUE : region.endColumn(), Token.NO_VALUE);
             this.identity = identity;
-            this.transformationName = transformationName;
         }
 
         @Override
         public Optional<String> identity() {
             return Optional.ofNullable(identity);
-        }
-
-        @Override
-        public SequencedSet<Provenance> provenances() {
-            return new LinkedHashSet<>(List.of(new Provenance(transformationName)));
         }
     }
 
@@ -184,17 +172,9 @@ class NormalizationSnapshotTest {
                 Token.NO_VALUE);
     }
 
-    private static final class TypeOnlyToken extends Token implements ProvenanceAwareToken {
-        private final Provenance provenance;
-
-        private TypeOnlyToken(TokenType type, SourceRegion region, String transformationName) {
+    private static final class TypeOnlyToken extends Token {
+        private TypeOnlyToken(TokenType type, SourceRegion region) {
             super(type, region.file().toFile(), region.startLine(), region.startColumn(), region.endLine(), region.endColumn(), Token.NO_VALUE);
-            provenance = new Provenance(transformationName);
-        }
-
-        @Override
-        public SequencedSet<Provenance> provenances() {
-            return new LinkedHashSet<>(List.of(provenance));
         }
 
         @Override

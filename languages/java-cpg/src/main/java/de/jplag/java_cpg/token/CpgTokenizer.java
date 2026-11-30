@@ -92,14 +92,12 @@ import de.fraunhofer.aisec.cpg.graph.statements.expressions.LambdaExpression;
 import de.fraunhofer.aisec.cpg.graph.statements.expressions.NewArrayExpression;
 import de.fraunhofer.aisec.cpg.graph.statements.expressions.UnaryOperator;
 import de.jplag.TokenType;
-import de.jplag.java_cpg.transformation.ProvenanceTracker;
 import de.jplag.java_cpg.transformation.operations.GraphMutationContext;
 
 /**
  * This class translates {@link Node}s into {@link CpgToken}s.
  */
 public class CpgTokenizer {
-    private final ProvenanceTracker provenanceTracker;
     private final TokenIdentityTracker tokenIdentities;
     private final Map<Block, BlockKind> blockKinds;
 
@@ -108,7 +106,6 @@ public class CpgTokenizer {
      * @param mutationContext the mutation context of the current graph transformation
      */
     public CpgTokenizer(GraphMutationContext mutationContext) {
-        this.provenanceTracker = mutationContext.getProvenanceTracker();
         this.tokenIdentities = mutationContext.getTokenIdentities();
         this.blockKinds = new IdentityHashMap<>();
     }
@@ -225,7 +222,7 @@ public class CpgTokenizer {
             return Optional.empty();
         }
 
-        return CpgToken.fromNode(type, node, isEndToken, provenanceTracker.get(node), tokenIdentities.get(node, isEndToken).orElse(null));
+        return CpgToken.fromNode(type, node, isEndToken, tokenIdentities.get(node, isEndToken).orElse(null));
     }
 
     private enum BlockKind {

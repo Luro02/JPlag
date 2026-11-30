@@ -90,10 +90,7 @@ public final class InsertOperation<T extends Node, R extends Node> extends Graph
         }
         edges.add(index, newEdge);
         IntStream.range(index, edges.size()).forEach(i -> edges.get(i).addProperty(Properties.INDEX, i + 1));
-        var tracker = mutationContext.getProvenanceTracker();
-        tracker.record(parent);
         if (nthEdge.isAst()) {
-            tracker.recordSubtree(newTarget);
             TransformationUtil.moveToParentScope(ctx, parent, newTarget);
         }
 

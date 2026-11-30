@@ -34,8 +34,6 @@ import de.jplag.JPlagComparison;
 import de.jplag.JPlagResult;
 import de.jplag.NormalizableLanguage;
 import de.jplag.Normalization;
-import de.jplag.Provenance;
-import de.jplag.ProvenanceAwareToken;
 import de.jplag.Submission;
 import de.jplag.SubmissionSet;
 import de.jplag.Token;
@@ -115,7 +113,7 @@ class NormalizationReportWriterTest {
     }
 
     @Test
-    void exportsExactSchemaWithIndicesProvenanceExclusiveRegionsAndLegacyKeys() throws Exception {
+    void exportsExactSchemaWithIndicesExclusiveRegionsAndLegacyKeys() throws Exception {
         var first = spy(submission("first"));
         var second = submission("second");
         var excluded = submission("excluded");
@@ -126,8 +124,8 @@ class NormalizationReportWriterTest {
                 token(unavailable, 4), new Token(STATEMENT, file, -1, -1, -1, -1, -1), Token.fileEnd(file));
         first.setTokenList(baselineTokens);
         var baseline = new ConfigurationResult(List.of(), result(false, first, second, excluded));
-        first.setTokenList(List.of(provenanceToken(file), token(file, 1), token(file, 1), token(file, 8), token(unavailable, 1),
-                token(unavailable, 8), Token.fileEnd(file)));
+        first.setTokenList(List.of(token(file, 1), token(file, 1), token(file, 1), token(file, 8), token(unavailable, 1), token(unavailable, 8),
+                Token.fileEnd(file)));
         var reporting = result(true, first, second, excluded);
         var fullyNormalized = new ConfigurationResult(List.of(() -> "Z", () -> "A"), reporting);
         reporting.setNormalizationAnalysis(
@@ -177,7 +175,7 @@ class NormalizationReportWriterTest {
         assertEquals("FILE_END", tokens.get(1).get("type").asText());
         assertTrue(tokens.get(1).get("fileEnd").asBoolean());
         assertTrue(tokens.get(1).get("region").isNull());
-        assertEquals(List.of("Z", "A"), MAPPER.convertValue(reportingStream.get("tokens").get(0).get("transformations"), List.class));
+        assertTrue(reportingStream.get("tokens").get(0).get("transformations").isEmpty());
         JsonNode region = tokens.get(0).get("region");
         assertEquals(Set.of("file", "startLine", "startColumn", "endLine", "endColumn"), fields(region));
         assertEquals("first/nested/Main.java", region.get("file").asText());
@@ -460,20 +458,6 @@ class NormalizationReportWriterTest {
             }
         }
         return new IdentifiedToken();
-    }
-
-    private Token provenanceToken(File file) {
-        class TransformedToken extends Token implements ProvenanceAwareToken {
-            TransformedToken() {
-                super(STATEMENT, file, 1, 2, 2, 7, Token.NO_VALUE);
-            }
-
-            @Override
-            public java.util.SequencedSet<Provenance> provenances() {
-                return new LinkedHashSet<>(List.of(new Provenance("Z"), new Provenance("A")));
-            }
-        }
-        return new TransformedToken();
     }
 
     private JsonNode json(TestableReportWriter writer, String path) {
