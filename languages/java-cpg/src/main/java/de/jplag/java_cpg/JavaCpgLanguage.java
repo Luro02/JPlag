@@ -101,7 +101,7 @@ public class JavaCpgLanguage implements NormalizableLanguage {
      * {@inheritDoc}
      * <p>
      * Graph transformations retain selection order within each execution phase; DFG normalization keeps its fixed pipeline
-     * position. Custom transformations registered on this instance are not copied.
+     * position. The copy retains all obligatory transformations registered on this instance.
      * @throws NullPointerException if the selection is null
      */
     @Override
@@ -111,7 +111,8 @@ public class JavaCpgLanguage implements NormalizableLanguage {
             throw new IllegalArgumentException("Unsupported normalizations: " + enabledNormalizations);
         }
 
-        var adapter = new CpgAdapter(obligatoryTransformations());
+        var requiredTransformations = cpgAdapter.snapshot(false).transformations();
+        var adapter = new CpgAdapter(requiredTransformations.toArray(GraphTransformation[]::new));
 
         for (Normalization normalization : enabledNormalizations) {
             if (normalization instanceof GraphTransformation transformation) {
