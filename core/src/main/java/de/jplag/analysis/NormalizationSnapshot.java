@@ -2,16 +2,15 @@ package de.jplag.analysis;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.IntStream;
 
-import de.jplag.IdentityAwareToken;
 import de.jplag.Normalization;
 import de.jplag.SharedTokenType;
 import de.jplag.Token;
@@ -58,7 +57,7 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
     private static Submission captureSubmission(Path root, List<IndexedRun> runs) {
         List<Stream> streams = new ArrayList<>();
         // One lookup across all configurations also covers tokens absent from the baseline.
-        Map<Object, Integer> keys = new HashMap<>();
+        Map<String, Integer> keys = new HashMap<>();
         for (IndexedRun entry : runs) {
             List<Token> tokens = entry.run().tokensBySubmission().get(root);
             if (tokens != null) {
@@ -68,24 +67,18 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
         return new Submission(streams);
     }
 
-    private static Stream captureStream(String configurationId, List<Token> tokens, Map<Object, Integer> keys) {
-        boolean identityAware = tokens.stream().anyMatch(token -> token.getType() != SharedTokenType.FILE_END && token instanceof IdentityAwareToken);
-        Set<String> identities = new HashSet<>();
+    private static Stream captureStream(String configurationId, List<Token> tokens, Map<String, Integer> keys) {
+        Collection<String> identities = new HashSet<>();
         List<TokenData> captured = new ArrayList<>();
 
         for (Token token : tokens) {
             boolean fileEnd = token.getType() == SharedTokenType.FILE_END;
             SourceRegion region = fileEnd ? null : SourceRegion.from(token).orElse(null);
-            Object key = identityAware ? null : region;
-            if (!fileEnd && identityAware) {
-                String identity = token instanceof IdentityAwareToken aware ? aware.identity().orElse(null) : null;
-                if (identity != null && !identities.add(identity)) {
-                    throw new IllegalStateException(
-                            "Duplicate token identity %s in %s at position %d".formatted(identity, configurationId, captured.size()));
-                }
-                key = identity;
+            String key = fileEnd ? null : token.identity().orElse(null);
+            // Several tokens can share a source region. A tracked identity should identify a single token.
+            if (key != null && !identities.add(key) && token.sourceRegionIdentity().filter(key::equals).isEmpty()) {
+                throw new IllegalStateException("Duplicate token identity %s in %s at position %d".formatted(key, configurationId, captured.size()));
             }
-            // Strings and source regions are distinct key types; explicit identities never fall back to regions.
             Integer correspondenceKey = key == null ? null : keys.computeIfAbsent(key, _ -> keys.size());
 
             String type = token.getType() instanceof Enum<?> enumType ? enumType.name() : token.getType().getDescription();
@@ -166,11 +159,11 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
      * Detached metadata for a single token.
      * @param type token type name (enum constant name or type description)
      * @param region source code span, or {@code null} for {@code FILE_END} or synthetic tokens without a location
-     * @param transformations reserved report compatibility field; currently empty
+     * @param transformations reserved report compatibility field; empty until effects are derived from recorded deltas
      * @param fileEnd {@code true} if this token marks the end of a file
      * @param correspondenceKey opaque key shared by corresponding tokens in this submission, or {@code null} if excluded
-     * from correspondence (not merely unmatched). Identity-aware streams use explicit identities; other streams use exact
-     * source regions as a best-effort fallback. File-end tokens are always excluded.
+     * from correspondence (not merely unmatched). Keys use {@link Token#identity()}, whose default implementation provides
+     * approximate source-region correspondence. File-end tokens are always excluded.
      */
     public record TokenData(String type, SourceRegion region, List<String> transformations, boolean fileEnd, Integer correspondenceKey) {
         /**

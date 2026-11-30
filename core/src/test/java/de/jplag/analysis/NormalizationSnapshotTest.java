@@ -17,7 +17,6 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
-import de.jplag.IdentityAwareToken;
 import de.jplag.Token;
 import de.jplag.TokenType;
 
@@ -69,7 +68,7 @@ class NormalizationSnapshotTest {
     }
 
     @Test
-    void explicitStreamsExcludeUntrackedTokensAndDoNotShareLegacyKeys() {
+    void eachTokenSuppliesItsOwnIdentityEvenInMixedStreams() {
         var streams = streams(List.of(token(DECLARATION), token(CALL)), List.of(identityToken(DECLARATION, "node"), token(CALL)),
                 List.of(identityToken(DECLARATION, null), token(CALL)));
         var legacy = streams.getFirst().tokens();
@@ -80,9 +79,9 @@ class NormalizationSnapshotTest {
         assertNotNull(legacy.get(1).correspondenceKey());
         assertNotNull(explicit.getFirst().correspondenceKey());
         assertNotEquals(legacy.getFirst().correspondenceKey(), explicit.getFirst().correspondenceKey());
-        assertNull(explicit.get(1).correspondenceKey());
+        assertEquals(legacy.get(1).correspondenceKey(), explicit.get(1).correspondenceKey());
         assertNull(untracked.getFirst().correspondenceKey());
-        assertNull(untracked.get(1).correspondenceKey());
+        assertEquals(legacy.get(1).correspondenceKey(), untracked.get(1).correspondenceKey());
     }
 
     @Test
@@ -147,7 +146,7 @@ class NormalizationSnapshotTest {
         return new IdentityToken(DECLARATION_TYPE, region, identity);
     }
 
-    private static final class IdentityToken extends Token implements IdentityAwareToken {
+    private static final class IdentityToken extends Token {
         private final String identity;
 
         private IdentityToken(TokenType type, SourceRegion region, String identity) {
