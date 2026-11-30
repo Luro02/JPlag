@@ -26,17 +26,11 @@ abstract class ATransformationPass(ctx: TranslationContext) : TranslationResultP
     override fun accept(t: TranslationResult) {
         val detector = CpgIsomorphismDetector()
         val transformations = getPhaseSpecificTransformations()
-        val tracker = mutationContext.provenanceTracker;
 
         for (transformation: GraphTransformation in transformations) {
             detector.loadGraph(t)
 
-            tracker.begin(transformation)
-            try {
-                instantiate(transformation, detector)
-            } finally {
-                tracker.end()
-            }
+            instantiate(transformation, detector)
         }
 
     }

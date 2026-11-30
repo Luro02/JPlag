@@ -13,8 +13,6 @@ import java.util.stream.IntStream;
 
 import de.jplag.IdentityAwareToken;
 import de.jplag.Normalization;
-import de.jplag.Provenance;
-import de.jplag.ProvenanceAwareToken;
 import de.jplag.SharedTokenType;
 import de.jplag.Token;
 
@@ -91,10 +89,7 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
             Integer correspondenceKey = key == null ? null : keys.computeIfAbsent(key, _ -> keys.size());
 
             String type = token.getType() instanceof Enum<?> enumType ? enumType.name() : token.getType().getDescription();
-            List<String> transformations = token instanceof ProvenanceAwareToken aware
-                    ? aware.provenances().stream().map(Provenance::transformationName).toList()
-                    : List.of();
-            captured.add(new TokenData(type, region, transformations, fileEnd, correspondenceKey));
+            captured.add(new TokenData(type, region, List.of(), fileEnd, correspondenceKey));
         }
         return new Stream(configurationId, captured);
     }
@@ -171,7 +166,7 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
      * Detached metadata for a single token.
      * @param type token type name (enum constant name or type description)
      * @param region source code span, or {@code null} for {@code FILE_END} or synthetic tokens without a location
-     * @param transformations names of transformations that produced or modified this token
+     * @param transformations reserved report compatibility field; currently empty
      * @param fileEnd {@code true} if this token marks the end of a file
      * @param correspondenceKey opaque key shared by corresponding tokens in this submission, or {@code null} if excluded
      * from correspondence (not merely unmatched). Identity-aware streams use explicit identities; other streams use exact

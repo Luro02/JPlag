@@ -3,12 +3,9 @@ package de.jplag.java_cpg.token;
 import static de.jplag.SharedTokenType.FILE_END;
 
 import java.nio.file.Path;
-import java.util.Collections;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.SequencedSet;
 import java.util.function.Function;
 
 import org.slf4j.Logger;
@@ -28,15 +25,13 @@ import de.fraunhofer.aisec.cpg.graph.statements.expressions.LambdaExpression;
 import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation;
 import de.fraunhofer.aisec.cpg.sarif.Region;
 import de.jplag.IdentityAwareToken;
-import de.jplag.Provenance;
-import de.jplag.ProvenanceAwareToken;
 import de.jplag.Token;
 import de.jplag.TokenType;
 
 /**
  * This class represents a Token in the context of the CPG module of JPlag.
  */
-public final class CpgToken extends Token implements ProvenanceAwareToken, IdentityAwareToken {
+public final class CpgToken extends Token implements IdentityAwareToken {
     private static final Logger logger = LoggerFactory.getLogger(CpgToken.class);
     /**
      * This is used as the Token's length if the token spans multiple lines. The value is supposed to be greater than the
@@ -45,36 +40,21 @@ public final class CpgToken extends Token implements ProvenanceAwareToken, Ident
     private static final int MULTILINE_TOKEN_LENGTH = 1024;
 
     private final Name name;
-    private final SequencedSet<Provenance> provenances;
     private final String identity;
-
-    /**
-     * Creates a new {@link CpgToken}.
-     * @param tokenType the {@link TokenType}
-     * @param file the {@link Path} that contains the represented piece of code
-     * @param region the {@link Region} representing the Token location
-     * @param length the length of the represented code
-     * @param name the name of the represented CPG node
-     */
-    private CpgToken(TokenType tokenType, Path file, Region region, int length, Name name) {
-        this(tokenType, file, region, length, name, new LinkedHashSet<>(), null);
-    }
 
     /**
      * Adds a new {@link Token} for the given {@link TokenType} and {@link Node}.
      * @param type the {@link TokenType}
      * @param node the represented {@link Node}
      * @param isEndToken true iff the token represents the end of a block
-     * @param provenance associated transformations
      * @param identity the detached correlation identity, if known
      * @return the token, or empty for an implicit declaration
      */
-    static Optional<CpgToken> fromNode(TokenType type, Node node, boolean isEndToken, SequencedSet<Provenance> provenance, String identity) {
-        return fromNode(type, node, isEndToken, provenance, identity, Function.identity());
+    static Optional<CpgToken> fromNode(TokenType type, Node node, boolean isEndToken, String identity) {
+        return fromNode(type, node, isEndToken, identity, Function.identity());
     }
 
-    static Optional<CpgToken> fromNode(TokenType type, Node node, boolean isEndToken, SequencedSet<Provenance> provenance, String identity,
-            Function<Path, Path> originalPath) {
+    static Optional<CpgToken> fromNode(TokenType type, Node node, boolean isEndToken, String identity, Function<Path, Path> originalPath) {
         logger.debug("{} / {}", type, node);
         PhysicalLocation location = node.getLocation();
 
@@ -90,29 +70,22 @@ public final class CpgToken extends Token implements ProvenanceAwareToken, Ident
         Path file = originalPath.apply(Path.of(location.getArtifactLocation().getUri()));
         Region newRegion = calculateNewRegion(node, location, file, isEndToken, type);
 
-        return Optional.of(new CpgToken(type, file, newRegion, calculateLength(newRegion), node.getName(), provenance, identity));
+        return Optional.of(new CpgToken(type, file, newRegion, calculateLength(newRegion), node.getName(), identity));
     }
 
     /**
-     * Creates a token with transformation associations detached from its graph.
+     * Creates a token with its correlation identity detached from the graph.
      * @param tokenType the token type
      * @param file the source file
      * @param region the source region
      * @param length the length of the represented code
      * @param name the represented node's name
-     * @param provenances the associated transformations
      * @param identity the detached correlation identity, if known
      */
-    private CpgToken(TokenType tokenType, Path file, Region region, int length, Name name, SequencedSet<Provenance> provenances, String identity) {
+    private CpgToken(TokenType tokenType, Path file, Region region, int length, Name name, String identity) {
         super(tokenType, file, region.startLine, region.startColumn, region.getEndLine(), region.getEndColumn(), length);
         this.name = name;
-        this.provenances = Collections.unmodifiableSequencedSet(new LinkedHashSet<>(provenances));
         this.identity = identity;
-    }
-
-    @Override
-    public SequencedSet<Provenance> provenances() {
-        return this.provenances;
     }
 
     @Override
@@ -151,8 +124,8 @@ public final class CpgToken extends Token implements ProvenanceAwareToken, Ident
     }
 
     static CpgToken fileEnd(TranslationUnitDeclaration translationUnitDeclaration, Function<Path, Path> originalPath) {
-        Path file = originalPath.apply(Path.of(translationUnitDeclaration.getName().toString()));
-        return new CpgToken(FILE_END, file, new Region(-1, -1, -1, -1), -1, translationUnitDeclaration.getName());
+        return new CpgToken(FILE_END, originalPath.apply(Path.of(translationUnitDeclaration.getName().toString())), new Region(-1, -1, -1, -1), -1,
+                translationUnitDeclaration.getName(), null);
     }
 
     private static Region calculateNewRegion(Node node, PhysicalLocation location, Path file, boolean isEndToken, TokenType type) {

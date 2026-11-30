@@ -295,7 +295,7 @@ public interface GraphTransformation extends Normalization {
 
                 if (!Objects.isNull(tgtRole) && !Objects.isNull(srcRole)) {
                     newSource = sourcePattern.getPattern(tgtRole, target.getRootClass());
-                    ops.add(new ReplaceOperation<>(parent, incomingEdge, newSource, disconnectEog, newRoles.contains(tgtRole)));
+                    ops.add(new ReplaceOperation<>(parent, incomingEdge, newSource, disconnectEog));
                 } else if (Objects.isNull(srcRole)) {
                     newSource = sourcePattern.getPattern(tgtRole, target.getRootClass());
                     if (incomingEdge instanceof CpgNthEdge<P, T> nthEdge) {
