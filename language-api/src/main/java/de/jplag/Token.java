@@ -1,6 +1,7 @@
 package de.jplag;
 
 import java.io.File;
+import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -227,5 +228,30 @@ public class Token {
 
     private static String generateErrorPosition(TokenType type, File file, int startLine, int startColumn, int endLine, int endColumn) {
         return String.format("Type: %s; File: %s; Start: %d:%d; End: %d:%d", type, file, startLine, startColumn, endLine, endColumn);
+    }
+
+    /**
+     * Returns a key for finding tokens that represent the same source element across normalization configurations. The
+     * default uses the source region, so tokens that share a region receive the same key. Languages that track source
+     * elements can override this method to keep their keys when normalization changes a token's type, position, or region.
+     * Reserve the {@code source-region:} prefix for the default keys.
+     * @return the key, or empty when the token has no usable identity
+     */
+    public Optional<String> identity() {
+        return sourceRegionIdentity();
+    }
+
+    /**
+     * Returns the default key based on the normalized file path and the exact start and end coordinates.
+     * @return the source-region key, or empty for file-end markers and tokens without a usable source region
+     */
+    public final Optional<String> sourceRegionIdentity() {
+        if (getType() == SharedTokenType.FILE_END || getFile() == null || getStartLine() <= 0 || getStartColumn() <= 0 || getEndLine() <= 0
+                || getEndColumn() <= 0 || getEndLine() < getStartLine() || getEndLine() == getStartLine() && getEndColumn() <= getStartColumn()) {
+            return Optional.empty();
+        }
+
+        return Optional.of("source-region:%s:%d:%d-%d:%d".formatted(getFile().toPath().toAbsolutePath().normalize(), getStartLine(), getStartColumn(),
+                getEndLine(), getEndColumn()));
     }
 }

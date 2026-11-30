@@ -35,7 +35,6 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import de.jplag.IdentityAwareToken;
 import de.jplag.Token;
 import de.jplag.java_cpg.JavaCpgLanguage;
 
@@ -119,11 +118,11 @@ class TokenIdentityTest {
     }
 
     private static String identity(Token token) {
-        return ((IdentityAwareToken) token).identity().orElseThrow();
+        return token.identity().orElseThrow();
     }
 
     private static Map<String, Token> trackedTokensByIdentity(Collection<Token> tokens) {
-        return tokens.stream().filter(token -> token instanceof IdentityAwareToken aware && aware.identity().isPresent())
+        return tokens.stream().filter(token -> token.identity().isPresent())
                 .collect(Collectors.toMap(TokenIdentityTest::identity, Function.identity()));
     }
 }

@@ -28,7 +28,6 @@ import java.util.zip.ZipFile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import de.jplag.IdentityAwareToken;
 import de.jplag.JPlag;
 import de.jplag.JPlagComparison;
 import de.jplag.JPlagResult;
@@ -113,7 +112,7 @@ class NormalizationReportWriterTest {
     }
 
     @Test
-    void exportsExactSchemaWithIndicesExclusiveRegionsAndLegacyKeys() throws Exception {
+    void exportsExactSchemaWithIndicesExclusiveRegionsAndCorrespondenceKeys() throws Exception {
         var first = spy(submission("first"));
         var second = submission("second");
         var excluded = submission("excluded");
@@ -447,7 +446,7 @@ class NormalizationReportWriterTest {
     }
 
     private Token identityToken(File file, int line, String identity) {
-        class IdentifiedToken extends Token implements IdentityAwareToken {
+        class IdentifiedToken extends Token {
             IdentifiedToken() {
                 super(STATEMENT, file, line, 2, line + 1, 7, Token.NO_VALUE);
             }

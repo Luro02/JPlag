@@ -23,14 +23,13 @@ import de.fraunhofer.aisec.cpg.graph.statements.expressions.CallExpression;
 import de.fraunhofer.aisec.cpg.graph.statements.expressions.LambdaExpression;
 import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation;
 import de.fraunhofer.aisec.cpg.sarif.Region;
-import de.jplag.IdentityAwareToken;
 import de.jplag.Token;
 import de.jplag.TokenType;
 
 /**
  * This class represents a Token in the context of the CPG module of JPlag.
  */
-public final class CpgToken extends Token implements IdentityAwareToken {
+public final class CpgToken extends Token {
     private static final Logger logger = LoggerFactory.getLogger(CpgToken.class);
     /**
      * This is used as the Token's length if the token spans multiple lines. The value is supposed to be greater than the
