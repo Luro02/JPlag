@@ -27,6 +27,16 @@ public record Range(int start, int end) implements Comparable<Range> {
     }
 
     /**
+     * Creates a range from a start and a length.
+     * @param start the inclusive start
+     * @param length the number of indices
+     * @return the resulting range
+     */
+    public static Range withLength(int start, int length) {
+        return new Range(start, start + length);
+    }
+
+    /**
      * @return the number of indices in this range
      */
     public int length() {
@@ -38,6 +48,14 @@ public record Range(int start, int end) implements Comparable<Range> {
      */
     public boolean isEmpty() {
         return this.length() == 0;
+    }
+
+    /**
+     * @param index the index to test
+     * @return whether the index is within the half-open bounds
+     */
+    public boolean contains(int index) {
+        return this.start <= index && index < this.end;
     }
 
     @Override

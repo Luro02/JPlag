@@ -15,7 +15,7 @@ import de.jplag.analysis.delta.operators.Swap;
  * @param edits edits in application order
  * @param <T> the sequence element type
  */
-public record Delta<T>(List<Edit<T>> edits) {
+public record Delta<T>(List<? extends Edit<T>> edits) {
     /**
      * Captures the edit list so the delta can be reused.
      * @param edits edits in application order
@@ -60,7 +60,7 @@ public record Delta<T>(List<Edit<T>> edits) {
         return Collections.unmodifiableList(result);
     }
 
-    private static <T> void replace(List<? super T> sequence, Range range, Collection<T> values) {
+    private static <T> void replace(List<? super T> sequence, Range range, Collection<? extends T> values) {
         sequence.subList(range.start(), range.end()).clear();
         sequence.addAll(range.start(), values);
     }

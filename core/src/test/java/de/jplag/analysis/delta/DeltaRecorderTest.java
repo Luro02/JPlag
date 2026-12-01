@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
@@ -42,5 +43,39 @@ class DeltaRecorderTest {
 
         var finalChange = assertInstanceOf(TokenChange.class, history.entries().getLast());
         assertEquals(List.of(fileEnd), finalChange.delta().apply(afterNestedScope));
+    }
+
+    @Test
+    void replayPreservesIdentitiesAndChangedTokenTypes() {
+        TokenType statement = () -> "statement";
+        TokenType expression = () -> "expression";
+        File file = new File("Example.java");
+        Token first = new TrackedToken("first", statement, file);
+        Token second = new TrackedToken("second", statement, file);
+        Token third = new TrackedToken("third", statement, file);
+        Token changedThird = new TrackedToken("third", expression, file);
+        var recorder = new DeltaRecorder();
+        recorder.initialize(() -> List.of(first, second, third));
+
+        var history = recorder.complete(List.of(changedThird, first, second));
+
+        var change = assertInstanceOf(TokenChange.class, history.entries().getFirst());
+        var replayed = change.delta().apply(history.baseline());
+        assertEquals(List.of(third.identity(), first.identity(), second.identity()), replayed.stream().map(Token::identity).toList());
+        assertEquals(List.of(expression, statement, statement), replayed.stream().map(Token::getType).toList());
+    }
+
+    private static final class TrackedToken extends Token {
+        private final String key;
+
+        private TrackedToken(String key, TokenType type, File file) {
+            super(type, file, 1, 1, 1, 2, 1);
+            this.key = key;
+        }
+
+        @Override
+        public Optional<String> identity() {
+            return Optional.of(key);
+        }
     }
 }
