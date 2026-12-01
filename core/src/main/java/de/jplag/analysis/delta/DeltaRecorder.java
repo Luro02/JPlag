@@ -89,6 +89,7 @@ public final class DeltaRecorder implements NormalizationRecorder {
     }
 
     static boolean sameTokenValues(Token first, Token second) {
+        // TODO: Decide on what to consider for equality
         return Objects.equals(first.getType(), second.getType()) && Objects.equals(first.getFile(), second.getFile())
                 && first.getStartLine() == second.getStartLine() && first.getStartColumn() == second.getStartColumn()
                 && first.getEndLine() == second.getEndLine() && first.getEndColumn() == second.getEndColumn()

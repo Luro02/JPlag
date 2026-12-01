@@ -1,12 +1,14 @@
 package de.jplag.analysis.delta;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 
 import de.jplag.analysis.delta.operators.Edit;
 import de.jplag.analysis.delta.operators.Move;
 import de.jplag.analysis.delta.operators.Replace;
+import de.jplag.analysis.delta.operators.Swap;
 
 /**
  * Ordered edits between two versions of a sequence.
@@ -39,18 +41,27 @@ public record Delta<T>(List<Edit<T>> edits) {
 
         for (var edit : edits) {
             switch (edit) {
-                case Replace(var start, var end, var replacement) -> {
-                    result.subList(start, end).clear();
-                    result.addAll(start, replacement);
-                }
-                case Move(var start, var end, var destination) -> {
+                case Replace(var range, var replacement) -> replace(result, range, replacement);
+                case Move(Range(var start, var end), var destination) -> {
                     var moved = new ArrayList<>(result.subList(start, end));
                     result.subList(start, end).clear();
                     result.addAll(destination, moved);
+                }
+                case Swap(var left, var right) -> {
+                    var leftValues = new ArrayList<>(result.subList(left.start(), left.end()));
+                    var rightValues = new ArrayList<>(result.subList(right.start(), right.end()));
+
+                    replace(result, right, leftValues);
+                    replace(result, left, rightValues);
                 }
             }
         }
 
         return Collections.unmodifiableList(result);
+    }
+
+    private static <T> void replace(List<? super T> sequence, Range range, Collection<T> values) {
+        sequence.subList(range.start(), range.end()).clear();
+        sequence.addAll(range.start(), values);
     }
 }

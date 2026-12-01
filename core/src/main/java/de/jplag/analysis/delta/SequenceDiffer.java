@@ -31,6 +31,6 @@ final class SequenceDiffer<T> {
             beforeEnd--;
             afterEnd--;
         }
-        return new Delta<>(List.of(new Replace<>(prefix, beforeEnd, after.subList(prefix, afterEnd))));
+        return new Delta<>(List.of(new Replace<>(new Range(prefix, beforeEnd), after.subList(prefix, afterEnd))));
     }
 }

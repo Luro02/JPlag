@@ -8,5 +8,5 @@ package de.jplag.analysis.delta.operators;
 // - Modification
 // - Swap
 // - Permutation
-public sealed interface Edit<T> permits Move, Replace {
+public sealed interface Edit<T> permits Move, Replace, Swap {
 }
