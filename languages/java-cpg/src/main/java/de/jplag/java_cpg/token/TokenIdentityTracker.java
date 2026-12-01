@@ -1,10 +1,12 @@
 package de.jplag.java_cpg.token;
 
+import java.nio.file.FileSystems;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 
 import de.fraunhofer.aisec.cpg.TranslationResult;
 import de.fraunhofer.aisec.cpg.graph.Node;
@@ -15,9 +17,9 @@ import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation;
 /**
  * Tracks stable identities for AST nodes across graph transformations.
  * <p>
- * Before AST rewrites move, replace, or delete nodes, {@link #initialize(TranslationResult)} records each node's
- * original AST path (e.g., {@code /path/to/File.java#/0/2/1}). Later rewrites can pass that identity along to
- * replacement nodes via {@link #inherit(Node, Node)} so generated tokens remain traceable to their original source
+ * Before AST rewrites move, replace, or delete nodes, {@link #initialize(TranslationResult, UnaryOperator)} records
+ * each node's original AST path (e.g., {@code /path/to/File.java#/0/2/1}). Later rewrites can pass that identity along
+ * to replacement nodes via {@link #inherit(Node, Node)} so generated tokens remain traceable to their original source
  * location.
  */
 public final class TokenIdentityTracker {
@@ -34,16 +36,29 @@ public final class TokenIdentityTracker {
      * @param result the parsed translation result to index
      */
     public void initialize(TranslationResult result) {
+        initialize(result, UnaryOperator.identity());
+    }
+
+    /**
+     * Records deterministic identities against original source paths before any graph rewrites.
+     * @param result the parsed translation result to index
+     * @param originalPath resolves CPG's local paths to the input paths on their original file systems
+     */
+    public void initialize(TranslationResult result, UnaryOperator<Path> originalPath) {
         anchors.clear();
         // Sort translation units by name to guarantee a deterministic traversal order across runs
         result.getComponents().stream().flatMap(component -> component.getTranslationUnits().stream()).sorted(Comparator.comparing(Node::getName))
-                .forEach(this::initialize);
+                .forEach(unit -> initialize(unit, originalPath.apply(Path.of(unit.getName().toString()))));
     }
 
-    private void initialize(TranslationUnitDeclaration unit) {
-        // Normalize the file path as the root anchor (e.g., "/abs/path/to/File.java#")
-        // so node identities remain consistent regardless of relative path representation.
-        anchors.put(unit, Path.of(unit.getName().toString()).toAbsolutePath().normalize() + "#");
+    static String sourceKey(Path file) {
+        Path normalized = file.toAbsolutePath().normalize();
+        // A ZIP entry's path alone cannot distinguish the same entry in different archives.
+        return normalized.getFileSystem() == FileSystems.getDefault() ? normalized.toString() : normalized.toUri().toString();
+    }
+
+    private void initialize(TranslationUnitDeclaration unit, Path source) {
+        anchors.put(unit, sourceKey(source) + "#");
 
         // Use an iterative walker to avoid stack overflows
         var walker = new SubgraphWalker.IterativeGraphWalker();

@@ -13,11 +13,15 @@ import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import java.util.function.UnaryOperator
 
-internal fun TranslationResult.tokenize(mutationContext: GraphMutationContext, originalPath: UnaryOperator<Path>): List<Token> {
+internal fun TranslationContext.tokenizationConfiguration() =
+    config.passConfigurations[TokenizationPass::class] as TokenizationPass.Configuration
+
+internal fun TranslationContext.tokenize(result: TranslationResult): List<Token> {
+    val configuration = tokenizationConfiguration()
     val tokens = ArrayList<Token>()
-    val listener = CpgTokenizer(mutationContext, originalPath)
+    val listener = CpgTokenizer(configuration.mutationContext, configuration.originalPath)
     NodeOrderStrategy().walk(
-        this,
+        result,
         { node -> listener.visit(node).ifPresent(tokens::add) },
         { node -> listener.exit(node).ifPresent(tokens::add) }
     )
@@ -33,7 +37,6 @@ class TokenizationPass(ctx: TranslationContext) : TranslationResultPass(ctx) {
     class Configuration(val originalPath: UnaryOperator<Path>, mutationContext: GraphMutationContext) :
         GraphMutationPassConfiguration(mutationContext)
 
-    private val configuration = ctx.config.passConfigurations[TokenizationPass::class] as Configuration
     private var tokenList = emptyList<Token>()
 
     override fun cleanup() {
@@ -41,7 +44,7 @@ class TokenizationPass(ctx: TranslationContext) : TranslationResultPass(ctx) {
     }
 
     override fun accept(translationResult: TranslationResult) {
-        tokenList = translationResult.tokenize(configuration.mutationContext, configuration.originalPath)
+        tokenList = ctx.tokenize(translationResult)
         translationResult.scratch["tokenList"] = tokenList
     }
 

@@ -123,8 +123,10 @@ public final class CpgToken extends Token {
     }
 
     static CpgToken fileEnd(TranslationUnitDeclaration translationUnitDeclaration, Function<Path, Path> originalPath) {
-        return new CpgToken(FILE_END, originalPath.apply(Path.of(translationUnitDeclaration.getName().toString())), new Region(-1, -1, -1, -1), -1,
-                translationUnitDeclaration.getName(), null);
+        var file = originalPath.apply(Path.of(translationUnitDeclaration.getName().toString()));
+
+        return new CpgToken(FILE_END, file, new Region(-1, -1, -1, -1), -1, translationUnitDeclaration.getName(),
+                "%s:FILE_END".formatted(TokenIdentityTracker.sourceKey(file)));
     }
 
     private static Region calculateNewRegion(Node node, PhysicalLocation location, Path file, boolean isEndToken, TokenType type) {

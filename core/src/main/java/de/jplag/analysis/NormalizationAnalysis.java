@@ -46,7 +46,8 @@ public final class NormalizationAnalysis {
 
     private static ConfigurationResult execute(NormalizableLanguage language, JPlagOptions options, List<Normalization> normalizations,
             boolean normalize) throws ExitException {
-        var configuredOptions = options.with().language(language.withNormalizations(normalizations)).normalize(normalize).build();
+        var configuredOptions = options.with().language(language.withNormalizations(normalizations)).normalize(normalize)
+                .normalizationAnalysisOptions(options.normalizationAnalysisOptions().withEnabled(true)).build();
         return new ConfigurationResult(normalizations, JPlag.runConfiguration(configuredOptions));
     }
 

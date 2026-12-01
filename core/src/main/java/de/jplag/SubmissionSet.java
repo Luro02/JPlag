@@ -149,7 +149,8 @@ public class SubmissionSet {
     private void parseBaseCodeSubmission(Submission baseCode) throws BasecodeException, LanguageException {
         logger.trace("----- Parsing basecode submission: {}", baseCode.getName());
         long startTimeMillis = System.currentTimeMillis();
-        boolean successful = baseCode.parse(options.debugParser(), options.normalize(), options.minimumTokenMatch(), options.analyzeComments());
+        boolean successful = baseCode.parse(options.debugParser(), options.normalize(), options.minimumTokenMatch(), options.analyzeComments(),
+                options.normalizationAnalysisOptions().enabled());
         long durationInMilliseconds = System.currentTimeMillis() - startTimeMillis;
         tokenizationDuration.addAndGet(durationInMilliseconds);
         if (!successful) {
@@ -225,7 +226,8 @@ public class SubmissionSet {
      * Parses a single submission (thread safe).
      */
     private void parseSingleSubmission(ProgressBar progressBar, Submission submission) throws LanguageException {
-        boolean successful = submission.parse(options.debugParser(), options.normalize(), options.minimumTokenMatch(), options.analyzeComments());
+        boolean successful = submission.parse(options.debugParser(), options.normalize(), options.minimumTokenMatch(), options.analyzeComments(),
+                options.normalizationAnalysisOptions().enabled());
         if (!successful) {
             errors.incrementAndGet();
             logger.debug("ERROR -> Submission {} removed with reason {}", submission.getName(), submission.getState());

@@ -13,6 +13,7 @@ import de.fraunhofer.aisec.cpg.passes.EvaluationOrderGraphPass
 import de.fraunhofer.aisec.cpg.passes.TranslationResultPass
 import de.fraunhofer.aisec.cpg.passes.configuration.DependsOn
 import de.fraunhofer.aisec.cpg.processing.strategy.Strategy
+import de.jplag.java_cpg.CpgNormalization.DFG_NORMALIZATION
 import de.jplag.java_cpg.token.CpgTokenType
 import de.jplag.java_cpg.token.CpgTokenizer
 import de.jplag.java_cpg.transformation.TransformationException
@@ -39,11 +40,14 @@ class DfgSortPass(ctx: TranslationContext) : TranslationResultPass(ctx) {
         val mutationContext = requireNotNull(passConfig<GraphMutationPassConfiguration>()) {
             "DfgSortPass requires translation-owned graph mutation state"
         }.mutationContext
+        val recorder = mutationContext.recorder
 
+        recorder.beginScope(DFG_NORMALIZATION.name) { ctx.tokenize(result) }
         for (unit in result.components.flatMap { it.translationUnits }) {
             // Keep dependency analysis and its assignment cache local to each translation unit.
-            DfgUnitSorter(mutationContext).sort(unit)
+            DfgUnitSorter(mutationContext).sort(unit) { recorder.capture { ctx.tokenize(result) } }
         }
+        recorder.endScope()
     }
 
     override fun cleanup() {}
@@ -55,9 +59,12 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
     private val assignments: MutableMap<Pair<Expression, ValueDeclaration>, Assignment> = HashMap()
     private val logger: Logger = LoggerFactory.getLogger(DfgSortPass::class.java)
 
-    fun sort(tu: TranslationUnitDeclaration) {
+    fun sort(tu: TranslationUnitDeclaration, afterFunction: () -> Unit) {
         val functions = tu.functions.filter { it.body != null && it.name.localName.isNotEmpty() }
-        functions.forEach { calculateVariableDependencies(it) }
+        functions.forEach {
+            calculateVariableDependencies(it)
+            afterFunction()
+        }
     }
 
     private fun calculateVariableDependencies(root: FunctionDeclaration) {

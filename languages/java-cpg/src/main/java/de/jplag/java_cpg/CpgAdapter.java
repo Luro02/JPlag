@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.stream.Stream;
 
@@ -34,6 +36,7 @@ import de.fraunhofer.aisec.cpg.passes.Pass;
 import de.fraunhofer.aisec.cpg.passes.SymbolResolver;
 import de.fraunhofer.aisec.cpg.passes.TypeHierarchyResolver;
 import de.fraunhofer.aisec.cpg.passes.TypeResolver;
+import de.jplag.NormalizationRecorder;
 import de.jplag.ParsingException;
 import de.jplag.Token;
 import de.jplag.java_cpg.passes.AstTransformationPass;
@@ -68,9 +71,10 @@ public class CpgAdapter {
     }
 
     @SuppressWarnings("unchecked")
-    /* package-private */ List<Token> adapt(Set<Path> files, boolean normalize) throws ParsingException, InterruptedException {
+    /* package-private */ List<Token> adapt(Set<Path> files, boolean normalize, NormalizationRecorder recorder)
+            throws ParsingException, InterruptedException {
         assert !files.isEmpty();
-        TranslationResult translate = translate(files, snapshot(normalize));
+        TranslationResult translate = translate(files, snapshot(normalize), recorder);
 
         return (List<Token>) translate.getScratch().getOrDefault("tokenList", List.of());
     }
@@ -171,15 +175,25 @@ public class CpgAdapter {
     }
 
     /* package-private */ TranslationResult translate(Set<Path> files) throws ParsingException, InterruptedException {
-        return translate(files, snapshot(true));
+        return translate(files, snapshot(true), NormalizationRecorder.DISABLED);
     }
 
-    private TranslationResult translate(Set<? extends Path> files, TransformationSnapshot snapshot) throws ParsingException, InterruptedException {
-        InferenceConfiguration inferenceConfiguration = InferenceConfiguration.builder().inferRecords(true).inferDfgForUnresolvedCalls(true).build();
+    private TranslationResult translate(Set<Path> files, TransformationSnapshot snapshot, NormalizationRecorder recorder)
+            throws ParsingException, InterruptedException {
+        try {
+            return analyze(files, snapshot, recorder).get();
+        } catch (ConfigurationException | IOException | ExecutionException e) {
+            throw new ParsingException(List.copyOf(files).getFirst(), e);
+        }
+    }
 
-        TranslationResult translationResult;
-        GraphMutationContext mutationContext = new GraphMutationContext();
-        try (SourceFiles sources = new SourceFiles()) {
+    private CompletableFuture<TranslationResult> analyze(Set<Path> files, TransformationSnapshot snapshot, NormalizationRecorder recorder)
+            throws ConfigurationException, IOException {
+        InferenceConfiguration inferenceConfiguration = InferenceConfiguration.builder().inferRecords(true).inferDfgForUnresolvedCalls(true).build();
+        GraphMutationContext mutationContext = new GraphMutationContext(recorder);
+        SourceFiles sources = new SourceFiles();
+        CompletableFuture<TranslationResult> analysis;
+        try {
             for (Path file : files) {
                 sources.add(file);
             }
@@ -206,18 +220,29 @@ public class CpgAdapter {
                 configBuilder.registerPass(getKClass(passClass));
             }
 
-            // Cleanup belongs to analysis completion, even if the waiting caller is interrupted.
-            translationResult = TranslationManager.builder().config(configBuilder.build()).build().analyze()
-                    .whenComplete((result, failure) -> mutationContext.close()).get();
-
-        } catch (InterruptedException e) {
-            throw e;
-        } catch (ConfigurationException | IOException e) {
-            mutationContext.close();
-            throw new ParsingException(List.copyOf(files).getFirst(), e);
-        } catch (ExecutionException e) {
-            throw new ParsingException(List.copyOf(files).getFirst(), e);
+            analysis = TranslationManager.builder().config(configBuilder.build()).build().analyze();
+        } catch (ConfigurationException | IOException | RuntimeException | Error failure) {
+            try {
+                closeTranslation(sources, mutationContext);
+            } catch (IOException | RuntimeException | Error cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            throw failure;
         }
-        return translationResult;
+
+        // The worker still owns the staged files if the waiting caller is interrupted.
+        return analysis.whenComplete((_, _) -> {
+            try {
+                closeTranslation(sources, mutationContext);
+            } catch (IOException e) {
+                throw new CompletionException(e);
+            }
+        });
+    }
+
+    private static void closeTranslation(SourceFiles sources, GraphMutationContext mutationContext) throws IOException {
+        try (sources) {
+            mutationContext.close();
+        }
     }
 }
