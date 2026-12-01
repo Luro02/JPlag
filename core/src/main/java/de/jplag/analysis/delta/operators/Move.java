@@ -1,4 +1,4 @@
-package de.jplag.analysis.delta;
+package de.jplag.analysis.delta.operators;
 
 /**
  * Remove a {@link de.jplag.Token} range and insert it in a different location in the token stream.

@@ -4,6 +4,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import de.jplag.analysis.delta.operators.Edit;
+import de.jplag.analysis.delta.operators.Move;
+import de.jplag.analysis.delta.operators.Replace;
+
 /**
  * Ordered edits between two versions of a sequence.
  * @param edits edits in application order

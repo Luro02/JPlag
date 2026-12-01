@@ -1,4 +1,4 @@
-package de.jplag.analysis.delta;
+package de.jplag.analysis.delta.operators;
 
 import java.util.List;
 

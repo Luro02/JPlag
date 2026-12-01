@@ -3,6 +3,8 @@ package de.jplag.analysis.delta;
 import java.util.List;
 import java.util.function.BiPredicate;
 
+import de.jplag.analysis.delta.operators.Replace;
+
 /**
  * Describes a sequence change as a replacement between its unchanged prefix and suffix.
  */
