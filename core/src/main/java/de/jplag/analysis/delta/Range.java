@@ -20,12 +20,20 @@ public record Range(int start, int end) implements Comparable<Range> {
         }
     }
 
+    public static Range withLength(int start, int length) {
+        return new Range(start, start + length);
+    }
+
     public int length() {
         return this.end - this.start;
     }
 
     public boolean isEmpty() {
         return this.length() == 0;
+    }
+
+    public boolean contains(int index) {
+        return this.start <= index && index < this.end;
     }
 
     @Override

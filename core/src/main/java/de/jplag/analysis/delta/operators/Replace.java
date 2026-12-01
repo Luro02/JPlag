@@ -7,7 +7,7 @@ import de.jplag.analysis.delta.Range;
 /**
  * Replaces a {@link de.jplag.Token} range with another in a token stream.
  */
-public record Replace<T>(Range range, List<T> replacement) implements Edit<T> {
+public record Replace<T>(Range range, List<? extends T> replacement) implements Edit<T> {
     public Replace {
         replacement = List.copyOf(replacement);
     }
