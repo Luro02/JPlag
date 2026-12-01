@@ -39,7 +39,6 @@ public final class CpgToken extends Token {
     private static final int MULTILINE_TOKEN_LENGTH = 1024;
 
     private final Name name;
-    private final String identity;
 
     /**
      * Adds a new {@link Token} for the given {@link TokenType} and {@link Node}.
@@ -84,12 +83,7 @@ public final class CpgToken extends Token {
     private CpgToken(TokenType tokenType, Path file, Region region, int length, Name name, String identity) {
         super(tokenType, file, region.startLine, region.startColumn, region.getEndLine(), region.getEndColumn(), length);
         this.name = name;
-        this.identity = identity;
-    }
-
-    @Override
-    public Optional<String> identity() {
-        return Optional.ofNullable(identity);
+        this.assignIdentity(identity);
     }
 
     @Override

@@ -6,7 +6,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Objects;
 import java.util.SequencedCollection;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
@@ -16,7 +16,7 @@ import de.jplag.analysis.delta.operators.Move;
 import de.jplag.analysis.delta.operators.Replace;
 import de.jplag.analysis.delta.operators.Swap;
 
-record SequenceDiffer<T, K>(Function<? super T, ? extends Optional<K>> identity, BiPredicate<? super T, ? super T> equivalent) {
+record SequenceDiffer<T, K>(Function<? super T, ? extends K> identity, BiPredicate<? super T, ? super T> equivalent) {
     Delta<T> diff(List<? extends T> before, List<? extends T> after) {
         int prefix = prefix(before, after);
 
@@ -250,17 +250,15 @@ record SequenceDiffer<T, K>(Function<? super T, ? extends Optional<K>> identity,
         return identity.apply(left).equals(identity.apply(right)) && same(left, right);
     }
 
-    private Map<K, List<Integer>> correspondTokens(List<? extends T> sequence) {
-        Map<K, List<Integer>> positions = new LinkedHashMap<>();
+    private Map<K, Integer> correspondTokens(List<? extends T> sequence) {
+        Map<K, Integer> positions = new LinkedHashMap<>();
 
         // Map the identity key to the index in the sequence
         for (int i = 0; i < sequence.size(); i++) {
-            var key = identity.apply(sequence.get(i)).orElse(null);
-            if (key == null) {
-                continue;
+            var key = Objects.requireNonNull(identity.apply(sequence.get(i)));
+            if (positions.putIfAbsent(key, i) != null) {
+                throw new IllegalStateException("Duplicate token identity: " + key);
             }
-
-            positions.computeIfAbsent(key, _ -> new ArrayList<>()).add(i);
         }
 
         return positions;
@@ -271,15 +269,16 @@ record SequenceDiffer<T, K>(Function<? super T, ? extends Optional<K>> identity,
         var target = correspondTokens(after);
         List<Correspondence> correspondences = new ArrayList<>();
 
-        // TODO: Decide on policy for duplicate identities, are they guaranteed by Token::identity to not occur? (I don't think
-        // so)
         for (var entry : source.entrySet()) {
             var sourcePositions = entry.getValue();
             var targetPositions = target.get(entry.getKey());
 
-            if (sourcePositions.size() == 1 && targetPositions != null && targetPositions.size() == 1) {
-                correspondences.add(new Correspondence(sourcePositions.getFirst(), targetPositions.getFirst()));
+            // deleted tokens do not have a correspondence
+            if (targetPositions == null) {
+                continue;
             }
+
+            correspondences.add(new Correspondence(sourcePositions, targetPositions));
         }
 
         return correspondences;

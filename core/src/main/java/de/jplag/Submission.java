@@ -301,12 +301,42 @@ public class Submission implements Comparable<Submission> {
             this.extractAndParseComments();
         }
 
+        if (recorder == null) {
+            assignMissingTokenIdentities();
+        }
+
         tokenList = Collections.unmodifiableList(tokenList);
         if (recorder != null) {
             normalizationHistory = recorder.complete(tokenList);
         }
         state = VALID;
         return true;
+    }
+
+    private void assignMissingTokenIdentities() {
+        Map<Path, Integer> ordinals = new HashMap<>();
+
+        // Assigns a unique identity to each token which should be stable across different executions.
+        // This assumes that the language module emits the tokens within a file in a deterministic order.
+        //
+        // FIXME: This works around issue https://github.com/jplag/JPlag/issues/3001, the proposed result type
+        // may be a better location for token identity assignment
+        for (Token token : tokenList) {
+            if (token.getFile() == null) {
+                if (token.identity() == null) {
+                    throw new IllegalStateException("Cannot assign identity to token without a file");
+                }
+                continue;
+            }
+
+            Path path = token.getFile().toAbsolutePath().normalize();
+            int ordinal = ordinals.merge(path, 1, Integer::sum);
+
+            if (token.identity() == null) {
+                String suffix = token.getType() == SharedTokenType.FILE_END ? "FILE_END" : Integer.toString(ordinal);
+                token.assignIdentity("emission:%s:%s".formatted(path, suffix));
+            }
+        }
     }
 
     private void extractAndParseComments() {

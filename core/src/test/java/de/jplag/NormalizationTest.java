@@ -54,6 +54,9 @@ class NormalizationTest extends TestBase {
             doReturn(false).when(configuredLanguage).requiresCoreNormalization();
             doAnswer(invocation -> {
                 List<Token> tokens = parser.parse(invocation.getArgument(0), invocation.getArgument(1));
+                for (int i = 0; i < tokens.size(); i++) {
+                    tokens.get(i).assignIdentity("fixture:" + i);
+                }
                 NormalizationRecorder recorder = invocation.getArgument(2);
                 recorder.initialize(() -> tokens);
                 return tokens;

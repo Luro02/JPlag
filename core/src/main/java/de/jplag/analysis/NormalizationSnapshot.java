@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.IntStream;
 
 import de.jplag.Normalization;
@@ -75,9 +76,8 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
         for (Token token : stream.tokens()) {
             boolean fileEnd = token.getType() == SharedTokenType.FILE_END;
             SourceRegion region = fileEnd ? null : SourceRegion.from(token).orElse(null);
-            String key = fileEnd ? null : token.identity().orElse(null);
-            // Several tokens can share a source region. A tracked identity should identify a single token.
-            if (key != null && !identities.add(key) && token.sourceRegionIdentity().filter(key::equals).isEmpty()) {
+            String key = fileEnd ? null : Objects.requireNonNull(token.identity(), "Missing token identity");
+            if (key != null && !identities.add(key)) {
                 throw new IllegalStateException("Duplicate token identity %s in %s at position %d".formatted(key, configurationId, captured.size()));
             }
             Integer correspondenceKey = key == null ? null : keys.computeIfAbsent(key, _ -> keys.size());
@@ -163,9 +163,9 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
      * @param region source code span, or {@code null} for {@code FILE_END} or synthetic tokens without a location
      * @param transformations names of recorded normalizations that added or changed this token
      * @param fileEnd {@code true} if this token marks the end of a file
-     * @param correspondenceKey opaque key shared by corresponding tokens in this submission, or {@code null} if excluded
-     * from correspondence (not merely unmatched). Keys use {@link Token#identity()}, whose default implementation provides
-     * approximate source-region correspondence. File-end tokens are always excluded.
+     * @param correspondenceKey opaque key shared by corresponding token occurrences across configurations of this
+     * submission, derived from {@link Token#identity()}. File-end tokens are excluded from correspondence and have a
+     * {@code null} key.
      */
     public record TokenData(String type, SourceRegion region, List<String> transformations, boolean fileEnd, Integer correspondenceKey) {
         /**

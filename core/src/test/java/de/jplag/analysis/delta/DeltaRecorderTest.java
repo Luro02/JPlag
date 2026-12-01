@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
@@ -19,10 +18,11 @@ class DeltaRecorderTest {
     void nestedScopesKeepChangesWithTheScopeThatObservedThem() {
         TokenType statement = () -> "statement";
         Path file = Path.of("Example.java");
-        Token first = new Token(statement, file, 1, 1, 1, 2, 1);
-        Token second = new Token(statement, file, 2, 1, 2, 2, 1);
-        Token third = new Token(statement, file, 3, 1, 3, 2, 1);
+        Token first = identifiedToken("first", statement, file, 1);
+        Token second = identifiedToken("second", statement, file, 2);
+        Token third = identifiedToken("third", statement, file, 3);
         Token fileEnd = Token.fileEnd(file);
+        fileEnd.assignIdentity("file-end");
 
         var recorder = new DeltaRecorder();
         recorder.initialize(() -> List.of(first, second, third, fileEnd));
@@ -49,11 +49,11 @@ class DeltaRecorderTest {
     void replayPreservesIdentitiesAndChangedTokenTypes() {
         TokenType statement = () -> "statement";
         TokenType expression = () -> "expression";
-        File file = new File("Example.java");
-        Token first = new TrackedToken("first", statement, file);
-        Token second = new TrackedToken("second", statement, file);
-        Token third = new TrackedToken("third", statement, file);
-        Token changedThird = new TrackedToken("third", expression, file);
+        Path file = Path.of("Example.java");
+        Token first = identifiedToken("first", statement, file, 1);
+        Token second = identifiedToken("second", statement, file, 1);
+        Token third = identifiedToken("third", statement, file, 1);
+        Token changedThird = identifiedToken("third", expression, file, 1);
         var recorder = new DeltaRecorder();
         recorder.initialize(() -> List.of(first, second, third));
 
@@ -65,17 +65,9 @@ class DeltaRecorderTest {
         assertEquals(List.of(expression, statement, statement), replayed.stream().map(Token::getType).toList());
     }
 
-    private static final class TrackedToken extends Token {
-        private final String key;
-
-        private TrackedToken(String key, TokenType type, File file) {
-            super(type, file, 1, 1, 1, 2, 1);
-            this.key = key;
-        }
-
-        @Override
-        public Optional<String> identity() {
-            return Optional.of(key);
-        }
+    private static Token identifiedToken(String identity, TokenType type, Path file, int line) {
+        Token token = new Token(type, file, line, 1, line, 2, 1);
+        token.assignIdentity(identity);
+        return token;
     }
 }

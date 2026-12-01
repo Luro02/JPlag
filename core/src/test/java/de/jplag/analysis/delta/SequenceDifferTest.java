@@ -9,7 +9,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Optional;
 import java.util.Random;
 import java.util.stream.IntStream;
 
@@ -17,6 +16,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import de.jplag.analysis.delta.operators.Edit;
 import de.jplag.analysis.delta.operators.Move;
@@ -35,7 +35,7 @@ class SequenceDifferTest {
     @Nested
     class Correctness {
         @ParameterizedTest
-        @CsvSource({"'',''", "'A ? D D','A ? D D'", "'','A B'", "'A B',''", "'B C','A B C'", "'A C','A B C'", "'A B','A B C'", "'A B C','B C'",
+        @CsvSource({"'',''", "'A B D1 D2','A B D1 D2'", "'','A B'", "'A B',''", "'B C','A B C'", "'A C','A B C'", "'A B','A B C'", "'A B C','B C'",
                 "'A B C','A C'", "'A B C','A B'", "'A B C','A X C'", "'P A B C D S','P X B C Y S'"})
         void reconstructsIdenticalEmptyAndLocallyEditedStreams(String source, String target) {
             assertReplay(items(source), items(target), "Local edits");
@@ -59,9 +59,9 @@ class SequenceDifferTest {
         }
 
         @ParameterizedTest
-        @CsvSource({"'A:1 B:1','X:1 Y:1'", "'A B C','A B:1 C'", "'A B C D E','D:1 E A B C'", "'A ?:1 B C','A B ?:2 C'",
-                "'P D:1 A B C D:2 S','P D:1 D:2 A B C S'", "'P D:1 A B C S','P D:2 A D:1 B C S'", "'L A ? B R','L:1 A ? B X'",
-                "'L A D:1 D:2 B R','L:1 A D:1 D:2 B X'"})
+        @CsvSource({"'A:1 B:1','X:1 Y:1'", "'A B C','A B:1 C'", "'A B C D E','D:1 E A B C'", "'A X:1 B C','A B X:2 C'",
+                "'P D1:1 A B C D2:2 S','P D1:1 D2:2 A B C S'", "'P D1:1 A B C S','P D2:2 A D1:1 B C S'", "'L A M B R','L:1 A M B X'",
+                "'L A D1:1 D2:1 B R','L:1 A D1:1 D2:1 B X'"})
         void reconstructsKeysAndValuesIndependently(String source, String target) {
             assertReplay(items(source), items(target), "Identity and value");
         }
@@ -80,18 +80,18 @@ class SequenceDifferTest {
             assertStream(expected, delta.apply(before), "Replay after changing the target input");
         }
 
-        @ParameterizedTest(name = "seed {0}, ambiguous keys enabled: {1}")
-        @CsvSource({"9013,false", "14791,true"})
-        void reconstructsRandomizedStreams(long seed, boolean ambiguousKeys) {
+        @ParameterizedTest(name = "seed {0}")
+        @ValueSource(longs = {9013, 14791})
+        void reconstructsRandomizedStreams(long seed) {
             Random random = new Random(seed);
             for (int trial = 0; trial < 750; trial++) {
                 List<Occurrence> before = IntStream.range(0, random.nextInt(50))
-                        .mapToObj(index -> randomOccurrence(random, "original." + index, ambiguousKeys)).toList();
+                        .mapToObj(index -> new Occurrence("original." + index, random.nextInt(5))).toList();
                 List<Occurrence> after = new ArrayList<>(before);
 
                 for (int operation = 0; operation < 15; operation++) {
                     switch (random.nextInt(4)) {
-                        case 0 -> after.add(random.nextInt(after.size() + 1), randomOccurrence(random, "inserted." + operation, ambiguousKeys));
+                        case 0 -> after.add(random.nextInt(after.size() + 1), new Occurrence("inserted." + operation, random.nextInt(5)));
                         case 1 -> {
                             if (!after.isEmpty()) {
                                 after.remove(random.nextInt(after.size()));
@@ -123,7 +123,7 @@ class SequenceDifferTest {
         @Test
         void emitsNoEditsForAnEquivalentStream() {
             assertTrue(differ.diff(List.of(), List.of()).isEmpty());
-            assertTrue(differ.diff(items("A ? D:1 D:2"), items("A ? D:1 D:2")).isEmpty());
+            assertTrue(differ.diff(items("A B D1:1 D2:1"), items("A B D1:1 D2:1")).isEmpty());
         }
 
         @ParameterizedTest
@@ -137,11 +137,11 @@ class SequenceDifferTest {
 
         @Test
         void preservesLargeUnchangedRangesBetweenDisconnectedEdits() {
-            List<Occurrence> before = IntStream.range(0, 4000).mapToObj(index -> new Occurrence(Optional.of(Integer.toString(index)), 0)).toList();
+            List<Occurrence> before = IntStream.range(0, 4000).mapToObj(index -> new Occurrence(Integer.toString(index), 0)).toList();
             List<Occurrence> after = new ArrayList<>(before);
             after.set(725, new Occurrence(before.get(725).identity(), 1));
             after.remove(950);
-            after.add(3100, new Occurrence(Optional.of("new"), 0));
+            after.add(3100, new Occurrence("new", 0));
 
             var delta = differ.diff(before, List.copyOf(after));
 
@@ -174,15 +174,23 @@ class SequenceDifferTest {
         }
 
         @ParameterizedTest
-        @CsvSource({"'A ? B C','A B C ?'", "'P D A B C D S','P D D A B C S'"})
-        void doesNotInferAReorderFromAmbiguousOccurrencesAlone(String source, String target) {
+        @CsvSource({"'A X:1 B C','A B C Y:1'", "'P X1:1 A B C X2:1 S','P Y1:1 Y2:1 A B C S'"})
+        void doesNotInferAReorderFromEqualValuesWithDifferentIdentities(String source, String target) {
             var delta = differ.diff(items(source), items(target));
 
             assertFalse(delta.edits().stream().anyMatch(SequenceDifferTest::isReordering));
         }
 
         @ParameterizedTest
-        @CsvSource({"'A B C D E F','C D E F A B'", "'P D:1 A ? B D:2 S','P D:2 B ? A D:1 S'"})
+        @CsvSource({"'L A M B R','L:1 A M B X'", "'L A D1:1 D2:1 B R','L:1 A D1:1 D2:1 B X'"})
+        void keepsUnchangedOccurrencesBetweenMatchingNeighbors(String source, String target) {
+            var delta = differ.diff(items(source), items(target));
+
+            assertEquals(new ReplacementFootprint(2, 2), replacementFootprint(delta));
+        }
+
+        @ParameterizedTest
+        @CsvSource({"'A B C D E F','C D E F A B'", "'P D1:1 A M B D2:1 S','P D2:1 B M A D1:1 S'"})
         void producesDeterministicEditsForEquivalentInputs(String source, String target) {
             var expected = differ.diff(items(source), items(target)).edits();
             for (int repeat = 0; repeat < 5; repeat++) {
@@ -235,25 +243,12 @@ class SequenceDifferTest {
         }
         return Arrays.stream(sequence.split(" ")).map(item -> {
             String[] parts = item.split(":");
-            Optional<String> identity = parts[0].equals("?") ? Optional.empty() : Optional.of(parts[0]);
             int value = parts.length == 1 ? 0 : Integer.parseInt(parts[1]);
-            return new Occurrence(identity, value);
+            return new Occurrence(parts[0], value);
         }).toList();
     }
 
-    private static Occurrence randomOccurrence(Random random, String uniqueKey, boolean ambiguousKeys) {
-        Optional<String> identity = Optional.of(uniqueKey);
-        if (ambiguousKeys) {
-            identity = switch (random.nextInt(5)) {
-                case 0 -> Optional.empty();
-                case 1 -> Optional.of("duplicate." + random.nextInt(3));
-                default -> identity;
-            };
-        }
-        return new Occurrence(identity, random.nextInt(5));
-    }
-
-    private record Occurrence(Optional<String> identity, int value) {
+    private record Occurrence(String identity, int value) {
     }
 
     private record ReplacementFootprint(int removed, int inserted) {

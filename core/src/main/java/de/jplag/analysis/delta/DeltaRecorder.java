@@ -3,8 +3,10 @@ package de.jplag.analysis.delta;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Supplier;
 
 import de.jplag.NormalizationRecorder;
@@ -20,14 +22,16 @@ public final class DeltaRecorder implements NormalizationRecorder {
 
     private List<Token> baseline;
     // Only an active recording needs the preceding snapshot. The baseline also prevents reinitialization after completion.
-    private List<Token> previousSnapshot;
+    private List<? extends Token> previousSnapshot;
 
     @Override
     public void initialize(Supplier<? extends List<? extends Token>> tokenizer) {
         if (baseline != null) {
             throw new IllegalStateException("Recording is already initialized");
         }
-        baseline = List.copyOf(tokenizer.get());
+        List<Token> snapshot = List.copyOf(tokenizer.get());
+        validateIdentities(snapshot);
+        baseline = snapshot;
         previousSnapshot = baseline;
     }
 
@@ -69,7 +73,8 @@ public final class DeltaRecorder implements NormalizationRecorder {
         return new NormalizationHistory(baseline, history);
     }
 
-    private void appendSnapshot(List<Token> current) {
+    private void appendSnapshot(List<? extends Token> current) {
+        validateIdentities(current);
         Delta<Token> delta = differ.diff(previousSnapshot, current);
         if (!delta.isEmpty()) {
             currentEntries().add(new TokenChange(delta));
@@ -93,6 +98,20 @@ public final class DeltaRecorder implements NormalizationRecorder {
         // a side-effect of normalizations without it being considered a changed token. These are only used
         // in displaying, and should not influence behavior.
         return Objects.equals(left.getType(), right.getType());
+    }
+
+    private static void validateIdentities(Iterable<? extends Token> tokens) {
+        Set<String> identities = new HashSet<>();
+
+        for (Token token : tokens) {
+            String identity = token.identity();
+            if (identity == null) {
+                throw new IllegalStateException("Missing token identity");
+            }
+            if (!identities.add(identity)) {
+                throw new IllegalStateException("Duplicate token identity: " + identity);
+            }
+        }
     }
 
     private record OpenScope(String name, List<HistoryEntry> entries) {

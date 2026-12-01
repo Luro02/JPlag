@@ -162,7 +162,6 @@ public class ComparisonReportWriter {
         if (effects.isEmpty()) {
             return List.of();
         }
-        return tokens.stream().flatMap(token -> token.identity().stream()).flatMap(identity -> effects.getOrDefault(identity, List.of()).stream())
-                .distinct().toList();
+        return tokens.stream().flatMap(token -> effects.getOrDefault(token.identity(), List.of()).stream()).distinct().toList();
     }
 }

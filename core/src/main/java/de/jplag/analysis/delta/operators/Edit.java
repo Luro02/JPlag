@@ -6,7 +6,6 @@ package de.jplag.analysis.delta.operators;
 // - Addition (Insert would fit better)
 // - Deletion (may be called Remove?)
 // - Modification
-// - Swap
 // - Permutation
 public sealed interface Edit<T> permits Move, Replace, Swap {
 }

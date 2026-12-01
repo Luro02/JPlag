@@ -121,8 +121,14 @@ class SubmissionCorrespondenceTest {
 
     private static Submission submission(String name, Path root) {
         var file = root.resolve("Main.java");
-        return submission(name, root,
-                List.of(new Token(STATEMENT, file, 1, 1, 1, 5, Token.NO_VALUE), new Token(STATEMENT, file, 2, 1, 2, 5, Token.NO_VALUE)));
+        var first = withIdentity(new Token(STATEMENT, file, 1, 1, 1, 5, Token.NO_VALUE), "first");
+        var second = withIdentity(new Token(STATEMENT, file, 2, 1, 2, 5, Token.NO_VALUE), "second");
+        return submission(name, root, List.of(first, second));
+    }
+
+    static Token withIdentity(Token token, String identity) {
+        token.assignIdentity(identity);
+        return token;
     }
 
     static Submission submission(String name, Path root, List<Token> tokens) {

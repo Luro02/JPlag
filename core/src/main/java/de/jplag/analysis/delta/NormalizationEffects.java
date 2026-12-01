@@ -59,37 +59,31 @@ public final class NormalizationEffects {
         return tokens;
     }
 
-    private static void attribute(List<Token> before, List<Token> after, String normalization, Map<String, Set<String>> effects) {
-        Map<String, Token> previous = uniqueTrackedTokens(before);
-        Map<String, Token> current = uniqueTrackedTokens(after);
-        // A removed or ambiguous occurrence cannot carry attribution into a later checkpoint.
-        effects.keySet().removeIf(identity -> current.get(identity) == null);
+    private static void attribute(Iterable<? extends Token> before, Iterable<? extends Token> after, String normalization,
+            Map<? super String, Set<String>> effects) {
+        Map<String, Token> previous = trackedTokens(before);
+        Map<String, Token> current = trackedTokens(after);
+
+        effects.keySet().retainAll(current.keySet());
+
         if (normalization == null) {
             return;
         }
+
         current.forEach((identity, token) -> {
             Token original = previous.get(identity);
-            if (token == null || original == null && previous.containsKey(identity)) {
-                return;
-            }
             if (original == null || !DeltaRecorder.sameTokenValues(original, token)) {
                 effects.computeIfAbsent(identity, ignored -> new LinkedHashSet<>()).add(normalization);
             }
         });
     }
 
-    private static Map<String, Token> uniqueTrackedTokens(List<Token> tokens) {
+    private static Map<String, Token> trackedTokens(Iterable<? extends Token> tokens) {
         Map<String, Token> byIdentity = new HashMap<>();
         for (Token token : tokens) {
-            if (token.getType() == SharedTokenType.FILE_END) {
-                continue;
+            if (token.getType() != SharedTokenType.FILE_END) {
+                byIdentity.put(token.identity(), token);
             }
-            token.identity().ifPresent(identity -> {
-                if (token.sourceRegionIdentity().filter(identity::equals).isEmpty()) {
-                    // A null value keeps an ambiguous identity distinguishable from an absent identity.
-                    byIdentity.put(identity, byIdentity.containsKey(identity) ? null : token);
-                }
-            });
         }
         return byIdentity;
     }

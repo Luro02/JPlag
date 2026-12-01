@@ -1,7 +1,7 @@
 package de.jplag;
 
 import java.nio.file.Path;
-import java.util.Optional;
+import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,6 +30,7 @@ public class Token {
     private final Path file;
     private final TokenType type;
     private CodeSemantics semantics; // value null if no semantics
+    private String identity;
 
     /**
      * Creates a token with a start and end position.
@@ -205,27 +206,29 @@ public class Token {
     }
 
     /**
-     * Returns a key for finding tokens that represent the same source element across normalization configurations. The
-     * default uses the source region, so tokens that share a region receive the same key. Languages that track source
-     * elements can override this method to keep their keys when normalization changes a token's type, position, or region.
-     * Reserve the {@code source-region:} prefix for the default keys.
-     * @return the key, or empty when the token has no usable identity
+     * Assigns the stable occurrence key once.
+     * @param identity the non-null key unique within the submission
+     * @throws IllegalStateException if the token already has an identity
      */
-    public Optional<String> identity() {
-        return sourceRegionIdentity();
+    public void assignIdentity(String identity) {
+        if (this.identity != null) {
+            throw new IllegalStateException("Token identity is already assigned");
+        }
+
+        this.identity = Objects.requireNonNull(identity);
     }
 
     /**
-     * Returns the default key based on the normalized file path and the exact start and end coordinates.
-     * @return the source-region key, or empty for file-end markers and tokens without a usable source region
+     * Returns the unique identity of the token within a submission. Once assigned, the identity remains unchanged.
+     * <p>
+     * Languages may leave identities unassigned during parsing, in which case they are assigned after parsing. These
+     * default identities are reproducible across parsing executions provided that file paths and per-file token emission
+     * order remain unchanged.
+     * <p>
+     * For languages featuring normalizations, additional constraints documented in {@link NormalizableLanguage} apply.
+     * @return the identity, or null if not yet assigned
      */
-    public final Optional<String> sourceRegionIdentity() {
-        if (getType() == SharedTokenType.FILE_END || getFile() == null || getStartLine() <= 0 || getStartColumn() <= 0 || getEndLine() <= 0
-                || getEndColumn() <= 0 || getEndLine() < getStartLine() || getEndLine() == getStartLine() && getEndColumn() <= getStartColumn()) {
-            return Optional.empty();
-        }
-
-        return Optional.of("source-region:%s:%d:%d-%d:%d".formatted(getFile().toAbsolutePath().normalize(), getStartLine(), getStartColumn(),
-                getEndLine(), getEndColumn()));
+    public final String identity() {
+        return identity;
     }
 }
