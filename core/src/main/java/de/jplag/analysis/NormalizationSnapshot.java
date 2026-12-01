@@ -14,6 +14,7 @@ import java.util.stream.IntStream;
 import de.jplag.Normalization;
 import de.jplag.SharedTokenType;
 import de.jplag.Token;
+import de.jplag.analysis.ConfigurationResult.CapturedStream;
 
 /**
  * An immutable, self-contained snapshot of a normalization analysis run.
@@ -49,7 +50,7 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
         String baselineId = configurations.getFirst().id();
 
         Map<Path, Submission> submissions = new LinkedHashMap<>();
-        rawRuns.stream().flatMap(run -> run.tokensBySubmission().keySet().stream()).distinct()
+        rawRuns.stream().flatMap(run -> run.streamsBySubmission().keySet().stream()).distinct()
                 .forEach(root -> submissions.put(root, captureSubmission(root, runs)));
         return new NormalizationSnapshot(configurations, baselineId, submissions);
     }
@@ -59,19 +60,19 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
         // One lookup across all configurations also covers tokens absent from the baseline.
         Map<String, Integer> keys = new HashMap<>();
         for (IndexedRun entry : runs) {
-            List<Token> tokens = entry.run().tokensBySubmission().get(root);
-            if (tokens != null) {
-                streams.add(captureStream(entry.config().id(), tokens, keys));
+            CapturedStream stream = entry.run().streamsBySubmission().get(root);
+            if (stream != null) {
+                streams.add(captureStream(entry.config().id(), stream, keys));
             }
         }
         return new Submission(streams);
     }
 
-    private static Stream captureStream(String configurationId, List<Token> tokens, Map<String, Integer> keys) {
+    private static Stream captureStream(String configurationId, CapturedStream stream, Map<String, Integer> keys) {
         Collection<String> identities = new HashSet<>();
         List<TokenData> captured = new ArrayList<>();
 
-        for (Token token : tokens) {
+        for (Token token : stream.tokens()) {
             boolean fileEnd = token.getType() == SharedTokenType.FILE_END;
             SourceRegion region = fileEnd ? null : SourceRegion.from(token).orElse(null);
             String key = fileEnd ? null : token.identity().orElse(null);
@@ -82,7 +83,8 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
             Integer correspondenceKey = key == null ? null : keys.computeIfAbsent(key, _ -> keys.size());
 
             String type = token.getType() instanceof Enum<?> enumType ? enumType.name() : token.getType().getDescription();
-            captured.add(new TokenData(type, region, List.of(), fileEnd, correspondenceKey));
+            List<String> transformations = key == null ? List.of() : stream.transformations().getOrDefault(key, List.of());
+            captured.add(new TokenData(type, region, transformations, fileEnd, correspondenceKey));
         }
         return new Stream(configurationId, captured);
     }
@@ -159,7 +161,7 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
      * Detached metadata for a single token.
      * @param type token type name (enum constant name or type description)
      * @param region source code span, or {@code null} for {@code FILE_END} or synthetic tokens without a location
-     * @param transformations reserved report compatibility field; empty until effects are derived from recorded deltas
+     * @param transformations names of recorded normalizations that added or changed this token
      * @param fileEnd {@code true} if this token marks the end of a file
      * @param correspondenceKey opaque key shared by corresponding tokens in this submission, or {@code null} if excluded
      * from correspondence (not merely unmatched). Keys use {@link Token#identity()}, whose default implementation provides
