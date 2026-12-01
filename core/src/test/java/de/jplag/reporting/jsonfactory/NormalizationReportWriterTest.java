@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.io.TempDir;
 import de.jplag.JPlag;
 import de.jplag.JPlagComparison;
 import de.jplag.JPlagResult;
+import de.jplag.Match;
 import de.jplag.NormalizableLanguage;
 import de.jplag.Normalization;
 import de.jplag.Submission;
@@ -40,6 +42,7 @@ import de.jplag.TokenType;
 import de.jplag.analysis.ConfigurationResult;
 import de.jplag.analysis.NormalizationAnalysis;
 import de.jplag.analysis.NormalizationSnapshot;
+import de.jplag.analysis.delta.DeltaRecorder;
 import de.jplag.java.JavaLanguage;
 import de.jplag.options.JPlagOptions;
 import de.jplag.reporting.reportobject.ReportObjectFactory;
@@ -237,6 +240,47 @@ class NormalizationReportWriterTest {
     }
 
     @Test
+    void exportsRecordedEffectsInTokenAndMatchTransformationLists() throws Exception {
+        var first = spy(submission("first"));
+        var second = submission("second");
+        File file = first.getFiles().iterator().next();
+        Token original = identityToken(file, 1, "changed");
+        Token unchanged = identityToken(file, 3, "unchanged");
+        Token removed = identityToken(file, 5, "removed");
+        Token changed = identityToken(file, 2, "changed");
+        Token added = identityToken(file, 4, "added");
+        Token fileEnd = Token.fileEnd(file);
+        List<Token> before = List.of(original, unchanged, removed, fileEnd);
+        List<Token> after = List.of(changed, unchanged, added, fileEnd);
+
+        first.setTokenList(before);
+        File secondFile = second.getFiles().iterator().next();
+        second.setTokenList(List.of(token(secondFile, 1), token(secondFile, 3), Token.fileEnd(secondFile)));
+        var baseline = new ConfigurationResult(List.of(), result(false, first, second));
+        var recorder = new DeltaRecorder();
+        recorder.initialize(() -> before);
+        recorder.beginScope("rewrite", () -> before);
+        recorder.capture(() -> after);
+        recorder.endScope();
+        first.setTokenList(after);
+        doReturn(Optional.of(recorder.complete(after))).when(first).getNormalizationHistory();
+        var reporting = result(true, List.of(new Match(0, 0, 1, 1), new Match(1, 1, 1, 1)), first, second);
+        var normalized = new ConfigurationResult(List.of(() -> "rewrite"), reporting);
+        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(new NormalizationAnalysis.Result(List.of(baseline, normalized), normalized)));
+
+        var writer = export(reporting);
+
+        JsonNode tokens = json(writer, "normalization/first.json").get("streams").get(1).get("tokens");
+        assertEquals(MAPPER.valueToTree(List.of("rewrite")), tokens.get(0).get("transformations"));
+        assertTrue(tokens.get(1).get("transformations").isEmpty());
+        assertEquals(MAPPER.valueToTree(List.of("rewrite")), tokens.get(2).get("transformations"));
+        JsonNode matches = json(writer, "comparisons/first-second.json").get("matches");
+        assertEquals(MAPPER.valueToTree(List.of("rewrite")), matches.get(0).get("transformationsInFirst"));
+        assertTrue(matches.get(0).get("transformationsInSecond").isEmpty());
+        assertTrue(matches.get(1).get("transformationsInFirst").isEmpty());
+    }
+
+    @Test
     void identityKeysSurviveDifferentArchivedRegionsWithoutExportingIdentity() throws Exception {
         var first = submission("first");
         var second = submission("second");
@@ -385,7 +429,8 @@ class NormalizationReportWriterTest {
         when(language.availableNormalizations()).thenReturn(List.of(() -> "selected"));
         when(language.withNormalizations(any())).thenReturn(language);
         try (var jplag = mockStatic(JPlag.class)) {
-            jplag.when(() -> JPlag.runConfiguration(any())).thenReturn(baseline, reporting);
+            jplag.when(() -> JPlag.runConfiguration(argThat(options -> options.normalizationAnalysisOptions().enabled()))).thenReturn(baseline,
+                    reporting);
             assertSame(reporting, NormalizationAnalysis.run(language, reporting.getOptions()));
         }
         assertTrue(baseline.getNormalizationAnalysis().isEmpty());
@@ -424,12 +469,16 @@ class NormalizationReportWriterTest {
     }
 
     private JPlagResult result(boolean normalize, Submission... submissions) {
+        return result(normalize, List.of(), submissions);
+    }
+
+    private JPlagResult result(boolean normalize, List<Match> matches, Submission... submissions) {
         var submissionSet = mock(SubmissionSet.class);
         when(submissionSet.getSubmissions()).thenReturn(List.of(submissions));
         when(submissionSet.getInvalidSubmissions()).thenReturn(List.of());
         var options = new JPlagOptions(new JavaLanguage(), Set.of(), Set.of()).with().normalize(normalize).build();
         List<JPlagComparison> comparisons = submissions.length < 2 ? List.of()
-                : List.of(new JPlagComparison(submissions[0], submissions[1], List.of(), List.of()));
+                : List.of(new JPlagComparison(submissions[0], submissions[1], matches, List.of()));
         var result = spy(new JPlagResult(comparisons, submissionSet, 0, options));
         doReturn(List.of()).when(result).getClusteringResult();
         return result;

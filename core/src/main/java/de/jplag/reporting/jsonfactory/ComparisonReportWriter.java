@@ -3,6 +3,7 @@ package de.jplag.reporting.jsonfactory;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -13,6 +14,8 @@ import de.jplag.JPlagComparison;
 import de.jplag.JPlagResult;
 import de.jplag.Submission;
 import de.jplag.Token;
+import de.jplag.analysis.delta.DeltaRecorder.NormalizationHistory;
+import de.jplag.analysis.delta.NormalizationEffects;
 import de.jplag.options.SimilarityMetric;
 import de.jplag.reporting.FilePathUtil;
 import de.jplag.reporting.reportobject.model.CodePosition;
@@ -65,13 +68,14 @@ public class ComparisonReportWriter {
     }
 
     private void writeComparisons(List<JPlagComparison> comparisons) {
+        Map<NormalizationHistory, Map<String, List<String>>> effects = new IdentityHashMap<>();
         for (JPlagComparison comparison : comparisons) {
             String firstSubmissionId = submissionToIdFunction.apply(comparison.firstSubmission());
             String secondSubmissionId = submissionToIdFunction.apply(comparison.secondSubmission());
             String fileName = generateComparisonName(firstSubmissionId, secondSubmissionId);
             addToLookUp(firstSubmissionId, secondSubmissionId, fileName);
             var comparisonReport = new ComparisonReport(firstSubmissionId, secondSubmissionId, createSimilarityMap(comparison),
-                    convertMatchesToReportMatches(comparison), comparison.similarityOfFirst(), comparison.similarityOfSecond());
+                    convertMatchesToReportMatches(comparison, effects), comparison.similarityOfFirst(), comparison.similarityOfSecond());
             resultWriter.addJsonEntry(comparisonReport, Path.of(BASEPATH, fileName));
         }
     }
@@ -114,11 +118,20 @@ public class ComparisonReportWriter {
         return concatenate(firstSubmissionId, secondSubmissionId, 0);
     }
 
-    private List<Match> convertMatchesToReportMatches(JPlagComparison comparison) {
-        return comparison.matches().stream().map(match -> convertMatchToReportMatch(comparison, match)).toList();
+    private List<Match> convertMatchesToReportMatches(JPlagComparison comparison, Map<NormalizationHistory, Map<String, List<String>>> effects) {
+        var firstEffects = normalizationEffects(comparison.firstSubmission(), effects);
+        var secondEffects = normalizationEffects(comparison.secondSubmission(), effects);
+        return comparison.matches().stream().map(match -> convertMatchToReportMatch(comparison, match, firstEffects, secondEffects)).toList();
     }
 
-    private Match convertMatchToReportMatch(JPlagComparison comparison, de.jplag.Match match) {
+    private Map<String, List<String>> normalizationEffects(Submission submission, Map<NormalizationHistory, Map<String, List<String>>> effects) {
+        return submission.getNormalizationHistory()
+                .map(history -> effects.computeIfAbsent(history, key -> NormalizationEffects.from(key, submission.getTokenList())))
+                .orElseGet(Map::of);
+    }
+
+    private Match convertMatchToReportMatch(JPlagComparison comparison, de.jplag.Match match, Map<String, List<String>> firstEffects,
+            Map<String, List<String>> secondEffects) {
         List<Token> tokensFirst = comparison.firstSubmission().getTokenList().subList(match.startOfFirst(), match.endOfFirst() + 1);
         List<Token> tokensSecond = comparison.secondSubmission().getTokenList().subList(match.startOfSecond(), match.endOfSecond() + 1);
 
@@ -142,6 +155,14 @@ public class ComparisonReportWriter {
         CodePosition endInSecond = new CodePosition(endOfSecond.getEndLine(), endOfSecond.getEndColumn() - 1, match.endOfSecond());
 
         return new Match(firstFileName, secondFileName, startInFirst, endInFirst, startInSecond, endInSecond, match.lengthOfFirst(),
-                match.lengthOfSecond(), List.of(), List.of());
+                match.lengthOfSecond(), transformationNames(tokensFirst, firstEffects), transformationNames(tokensSecond, secondEffects));
+    }
+
+    private List<String> transformationNames(List<Token> tokens, Map<String, List<String>> effects) {
+        if (effects.isEmpty()) {
+            return List.of();
+        }
+        return tokens.stream().flatMap(token -> token.identity().stream()).flatMap(identity -> effects.getOrDefault(identity, List.of()).stream())
+                .distinct().toList();
     }
 }

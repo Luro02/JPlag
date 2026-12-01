@@ -11,22 +11,26 @@ import de.jplag.JPlagResult;
 import de.jplag.Normalization;
 import de.jplag.Submission;
 import de.jplag.Token;
+import de.jplag.analysis.delta.NormalizationEffects;
 
 public final class ConfigurationResult {
     private final List<Normalization> normalizations;
     private final JPlagResult result;
-    private final Map<Path, List<Token>> tokensBySubmission;
+    private final Map<Path, CapturedStream> streamsBySubmission;
 
     public ConfigurationResult(Collection<? extends Normalization> normalizations, JPlagResult result) {
         this.normalizations = List.copyOf(normalizations);
         this.result = result;
 
-        Map<Path, List<Token>> streams = new LinkedHashMap<>();
+        Map<Path, CapturedStream> streams = new LinkedHashMap<>();
         for (Submission submission : result.getSubmissions().getSubmissions()) {
             Path root = submission.getRoot().toPath().toAbsolutePath().normalize();
-            streams.put(root, List.copyOf(submission.getTokenList()));
+            List<Token> tokens = List.copyOf(submission.getTokenList());
+            Map<String, List<String>> transformations = submission.getNormalizationHistory()
+                    .map(history -> NormalizationEffects.from(history, tokens)).orElseGet(Map::of);
+            streams.put(root, new CapturedStream(tokens, transformations));
         }
-        this.tokensBySubmission = Collections.unmodifiableMap(streams);
+        this.streamsBySubmission = Collections.unmodifiableMap(streams);
     }
 
     public List<Normalization> normalizations() {
@@ -38,10 +42,13 @@ public final class ConfigurationResult {
     }
 
     /**
-     * Returns the captured token streams keyed by normalized submission root.
-     * @return the immutable token stream lookup
+     * Returns each captured token stream and its recorded transformation names, keyed by normalized submission root.
+     * @return the immutable submission lookup
      */
-    Map<Path, List<Token>> tokensBySubmission() {
-        return tokensBySubmission;
+    Map<Path, CapturedStream> streamsBySubmission() {
+        return streamsBySubmission;
+    }
+
+    record CapturedStream(List<Token> tokens, Map<String, List<String>> transformations) {
     }
 }
