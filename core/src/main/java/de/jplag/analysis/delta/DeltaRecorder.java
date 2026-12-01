@@ -14,7 +14,7 @@ import de.jplag.Token;
  * Builds an ordered history of token changes for one submission. Scopes group changes without altering replay order.
  */
 public final class DeltaRecorder implements NormalizationRecorder {
-    private final SequenceDiffer<Token> differ = new SequenceDiffer<>(DeltaRecorder::sameTokenValues);
+    private final SequenceDiffer<Token, String> differ = new SequenceDiffer<>(Token::identity, DeltaRecorder::sameTokenValues);
     private final Deque<OpenScope> openScopes = new ArrayDeque<>();
     private final List<HistoryEntry> history = new ArrayList<>();
 
@@ -87,12 +87,11 @@ public final class DeltaRecorder implements NormalizationRecorder {
         }
     }
 
-    static boolean sameTokenValues(Token first, Token second) {
-        // TODO: Decide on what to consider for equality
-        return Objects.equals(first.getType(), second.getType()) && Objects.equals(first.getFile(), second.getFile())
-                && first.getStartLine() == second.getStartLine() && first.getStartColumn() == second.getStartColumn()
-                && first.getEndLine() == second.getEndLine() && first.getEndColumn() == second.getEndColumn()
-                && first.getLength() == second.getLength() && Objects.equals(first.identity(), second.identity());
+    static boolean sameTokenValues(Token left, Token right) {
+        // Source ranges are explicitly not included because it is permissible for source ranges to change as
+        // a side-effect of normalizations without it being considered a changed token. These are only used
+        // in displaying, and should not influence behavior.
+        return Objects.equals(left.getType(), right.getType());
     }
 
     private record OpenScope(String name, List<HistoryEntry> entries) {
