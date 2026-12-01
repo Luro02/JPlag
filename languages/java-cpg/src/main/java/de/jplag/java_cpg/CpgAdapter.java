@@ -24,6 +24,7 @@ import de.fraunhofer.aisec.cpg.passes.Pass;
 import de.fraunhofer.aisec.cpg.passes.SymbolResolver;
 import de.fraunhofer.aisec.cpg.passes.TypeHierarchyResolver;
 import de.fraunhofer.aisec.cpg.passes.TypeResolver;
+import de.jplag.NormalizationRecorder;
 import de.jplag.ParsingException;
 import de.jplag.Token;
 import de.jplag.java_cpg.passes.AstTransformationPass;
@@ -58,9 +59,10 @@ public class CpgAdapter {
     }
 
     @SuppressWarnings("unchecked")
-    /* package-private */ List<Token> adapt(Set<File> files, boolean normalize) throws ParsingException, InterruptedException {
+    /* package-private */ List<Token> adapt(Set<? extends File> files, boolean normalize, NormalizationRecorder recorder)
+            throws ParsingException, InterruptedException {
         assert !files.isEmpty();
-        TranslationResult translate = translate(files, snapshot(normalize));
+        TranslationResult translate = translate(files, snapshot(normalize), recorder);
 
         return (List<Token>) translate.getScratch().getOrDefault("tokenList", List.of());
     }
@@ -118,14 +120,15 @@ public class CpgAdapter {
     }
 
     /* package-private */ TranslationResult translate(Set<File> files) throws ParsingException, InterruptedException {
-        return translate(files, snapshot(true));
+        return translate(files, snapshot(true), NormalizationRecorder.DISABLED);
     }
 
-    private TranslationResult translate(Set<? extends File> files, TransformationSnapshot snapshot) throws ParsingException, InterruptedException {
+    private TranslationResult translate(Set<? extends File> files, TransformationSnapshot snapshot, NormalizationRecorder recorder)
+            throws ParsingException, InterruptedException {
         InferenceConfiguration inferenceConfiguration = InferenceConfiguration.builder().inferRecords(true).inferDfgForUnresolvedCalls(true).build();
 
         TranslationResult translationResult;
-        GraphMutationContext mutationContext = new GraphMutationContext();
+        GraphMutationContext mutationContext = new GraphMutationContext(recorder);
         try {
             TranslationConfiguration.Builder configBuilder = new TranslationConfiguration.Builder().inferenceConfiguration(inferenceConfiguration)
                     .sourceLocations(files.toArray(new File[] {})).registerLanguage(new JavaLanguage());

@@ -2,10 +2,12 @@ package de.jplag.java_cpg.transformation.operations;
 
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.Objects;
 import java.util.Set;
 
 import de.fraunhofer.aisec.cpg.graph.Node;
 import de.fraunhofer.aisec.cpg.graph.edge.PropertyEdge;
+import de.jplag.NormalizationRecorder;
 import de.jplag.java_cpg.token.TokenIdentityTracker;
 
 /**
@@ -14,6 +16,7 @@ import de.jplag.java_cpg.token.TokenIdentityTracker;
 public final class GraphMutationContext implements AutoCloseable {
     private final Node dummyNeighbor;
     private final Set<PropertyEdge<Node>> temporaryEdges;
+    private final NormalizationRecorder recorder;
     private final TokenIdentityTracker tokenIdentities;
     private volatile boolean closed;
 
@@ -21,9 +24,18 @@ public final class GraphMutationContext implements AutoCloseable {
      * Creates independent intermediary state for one translation.
      */
     public GraphMutationContext() {
+        this(NormalizationRecorder.DISABLED);
+    }
+
+    /**
+     * Creates state shared by the passes of one translation.
+     * @param recorder receives token snapshots during this translation
+     */
+    public GraphMutationContext(NormalizationRecorder recorder) {
         this.dummyNeighbor = new Node();
         this.temporaryEdges = Collections.newSetFromMap(new IdentityHashMap<>());
         this.closed = false;
+        this.recorder = Objects.requireNonNull(recorder);
         this.tokenIdentities = new TokenIdentityTracker();
     }
 
@@ -33,6 +45,10 @@ public final class GraphMutationContext implements AutoCloseable {
      */
     public Node getDummyNeighbor() {
         return dummyNeighbor;
+    }
+
+    public NormalizationRecorder getRecorder() {
+        return recorder;
     }
 
     /**

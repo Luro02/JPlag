@@ -24,6 +24,8 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import de.jplag.analysis.delta.DeltaRecorder;
+import de.jplag.analysis.delta.DeltaRecorder.NormalizationHistory;
 import de.jplag.commentextraction.Comment;
 import de.jplag.commentextraction.CommentExtractor;
 import de.jplag.commentextraction.CommentExtractorSettings;
@@ -47,6 +49,7 @@ public class Submission implements Comparable<Submission> {
 
     private SubmissionState state; // whether an error occurred during parsing or not
     private List<Token> tokenList; // list of tokens from all files, used for comparison
+    private NormalizationHistory normalizationHistory;
     private JPlagComparison baseCodeComparison; // Comparison of thus submission with the base code
     private Map<File, Integer> fileTokenCount;
     private List<Comment> comments; // list of comments from all files
@@ -202,6 +205,15 @@ public class Submission implements Comparable<Submission> {
     }
 
     /**
+     * Returns the recorded changes through the token stream produced by the language parser. Any subsequent core
+     * normalization is outside this history.
+     * @return the completed history, or empty if the most recent parse failed validation or was not recorded
+     */
+    public Optional<NormalizationHistory> getNormalizationHistory() {
+        return Optional.ofNullable(normalizationHistory);
+    }
+
+    /**
      * String representation of the code files contained in this submission, annotated with all tokens.
      * @return the annotated code as string.
      */
@@ -243,18 +255,28 @@ public class Submission implements Comparable<Submission> {
      * @param normalize specifies if the token sequences should be normalized.
      * @param minimalTokens specifies the minimum number of tokens required of a valid submission.
      * @param analyzeComments specifies if comments should be extracted and analyzed.
+     * @param recordNormalization whether to record token changes during parsing
      * @return Whether parsing was successful.
      * @throws LanguageException if the language parser is not able to parse at all.
      */
-    /* package-private */ boolean parse(boolean debugParser, boolean normalize, int minimalTokens, boolean analyzeComments) throws LanguageException {
+    /* package-private */ boolean parse(boolean debugParser, boolean normalize, int minimalTokens, boolean analyzeComments,
+            boolean recordNormalization) throws LanguageException {
+        normalizationHistory = null;
         if (files == null || files.isEmpty()) {
             logger.error("Nothing to parse for submission \"{}\"", name);
             state = NOTHING_TO_PARSE;
             return false;
         }
 
+        DeltaRecorder recorder = null;
         try {
-            tokenList = language.parse(new HashSet<>(files), normalize);
+            Set<File> filesToParse = new HashSet<>(files);
+            if (recordNormalization && language instanceof NormalizableLanguage normalizableLanguage) {
+                recorder = new DeltaRecorder();
+                tokenList = normalizableLanguage.parse(filesToParse, normalize, recorder);
+            } else {
+                tokenList = language.parse(filesToParse, normalize);
+            }
         } catch (CriticalParsingException e) {
             throw new LanguageException(e.getMessage(), e.getCause());
         } catch (ParsingException e) {
@@ -279,6 +301,9 @@ public class Submission implements Comparable<Submission> {
         }
 
         tokenList = Collections.unmodifiableList(tokenList);
+        if (recorder != null) {
+            normalizationHistory = recorder.complete(tokenList);
+        }
         state = VALID;
         return true;
     }
@@ -329,6 +354,7 @@ public class Submission implements Comparable<Submission> {
     public Submission copy() {
         Submission copy = new Submission(name, submissionRootFile, isNew, files, language);
         copy.setTokenList(tokenList);
+        copy.normalizationHistory = normalizationHistory;
         copy.setBaseCodeComparison(baseCodeComparison);
         copy.state = state;
         return copy;

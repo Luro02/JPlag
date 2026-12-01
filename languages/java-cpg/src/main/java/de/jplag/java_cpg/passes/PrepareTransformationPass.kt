@@ -15,12 +15,13 @@ import de.jplag.java_cpg.transformation.GraphTransformation
 class PrepareTransformationPass(ctx: TranslationContext) : ATransformationPass(ctx) {
 
     override fun accept(t: TranslationResult) {
-        // This will execute before any transformation to the graph occurred.
-        // Transformations may change, add or remove nodes, which changes their identity.
-        //
-        // To ensure reliable comparisons between token streams (for the analysis module), the ids are tracked here:
+        // This will execute the obligatory transformations to prepare the graph for tokenization
         super.accept(t)
+
+        // Assign the stable identities to the nodes of the graph
         mutationContext.tokenIdentities.initialize(t)
+        // and do an initial tokenization pass to establish the token stream baseline:
+        mutationContext.recorder.initialize { tokenize(t) }
     }
 
     override fun getPhaseSpecificTransformations(): List<GraphTransformation> {

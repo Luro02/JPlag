@@ -1,0 +1,34 @@
+package de.jplag.analysis.delta;
+
+import java.util.List;
+import java.util.function.BiPredicate;
+
+/**
+ * Describes a sequence change as a replacement between its unchanged prefix and suffix.
+ */
+final class SequenceDiffer<T> {
+    private final BiPredicate<? super T, ? super T> unchanged;
+
+    SequenceDiffer(BiPredicate<? super T, ? super T> unchanged) {
+        this.unchanged = unchanged;
+    }
+
+    Delta<T> diff(List<T> before, List<T> after) {
+        int prefix = 0;
+        int sharedSize = Math.min(before.size(), after.size());
+        while (prefix < sharedSize && unchanged.test(before.get(prefix), after.get(prefix))) {
+            prefix++;
+        }
+        if (prefix == before.size() && prefix == after.size()) {
+            return new Delta<>(List.of());
+        }
+
+        int beforeEnd = before.size();
+        int afterEnd = after.size();
+        while (beforeEnd > prefix && afterEnd > prefix && unchanged.test(before.get(beforeEnd - 1), after.get(afterEnd - 1))) {
+            beforeEnd--;
+            afterEnd--;
+        }
+        return new Delta<>(List.of(new Replace<>(prefix, beforeEnd, after.subList(prefix, afterEnd))));
+    }
+}

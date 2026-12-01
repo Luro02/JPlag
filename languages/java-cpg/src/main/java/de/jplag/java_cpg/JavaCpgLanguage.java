@@ -36,6 +36,7 @@ import java.util.Set;
 import de.jplag.Language;
 import de.jplag.NormalizableLanguage;
 import de.jplag.Normalization;
+import de.jplag.NormalizationRecorder;
 import de.jplag.ParsingException;
 import de.jplag.Token;
 import de.jplag.java_cpg.transformation.GraphTransformation;
@@ -126,8 +127,13 @@ public class JavaCpgLanguage implements NormalizableLanguage {
 
     @Override
     public List<Token> parse(Set<File> files, boolean normalize) throws ParsingException {
+        return this.parse(files, normalize, NormalizationRecorder.DISABLED);
+    }
+
+    @Override
+    public List<Token> parse(Set<? extends File> files, boolean normalize, NormalizationRecorder recorder) throws ParsingException {
         try {
-            return cpgAdapter.adapt(files, normalize);
+            return cpgAdapter.adapt(files, normalize, recorder);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return List.of();

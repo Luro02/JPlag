@@ -1,5 +1,6 @@
 package de.jplag;
 
+import java.io.File;
 import java.util.List;
 import java.util.Set;
 
@@ -26,4 +27,15 @@ public interface NormalizableLanguage extends Language {
      * @throws IllegalArgumentException if a selected normalization is not supported
      */
     NormalizableLanguage withNormalizations(List<? extends Normalization> enabledNormalizations);
+
+    /**
+     * Parses the files and records changes made during this parse. Initialize the recorder even when optional normalization
+     * is disabled.
+     * @param files the files of one submission
+     * @param normalize whether to run the configured optional normalizations
+     * @param recorder the recorder for this parse, or {@link NormalizationRecorder#DISABLED}
+     * @return the final token stream produced by the language
+     * @throws ParsingException if the files cannot be parsed
+     */
+    List<Token> parse(Set<? extends File> files, boolean normalize, NormalizationRecorder recorder) throws ParsingException;
 }
