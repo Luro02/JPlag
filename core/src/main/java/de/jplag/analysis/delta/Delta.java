@@ -4,6 +4,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import de.jplag.analysis.delta.operators.Edit;
+import de.jplag.analysis.delta.operators.Move;
+import de.jplag.analysis.delta.operators.Replace;
+
 public record Delta<T>(List<Edit<T>> edits) {
     public Delta {
         edits = List.copyOf(edits);

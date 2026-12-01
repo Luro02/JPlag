@@ -1,4 +1,4 @@
-package de.jplag.analysis.delta;
+package de.jplag.analysis.delta.operators;
 
 // TODO: We can introduce more edits based on the two fundamental ones called Move and Replace,
 //
