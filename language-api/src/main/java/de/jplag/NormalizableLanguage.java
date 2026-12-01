@@ -7,6 +7,13 @@ import java.util.Set;
 /**
  * A {@link Language} that has configurable {@link Normalization}s that can be selectively enabled or disabled.
  * Obligatory preparation remains enabled independently of the selection.
+ * <p>
+ * A normalizable language must assign token identities before recording any token sequence. Identities must be non-null
+ * and unique within each token sequence and reproducible across independent executions of the same submission,
+ * regardless of the enabled normalizations.
+ * <p>
+ * A token occurrence that persists through normalization must retain its identity, even if its type, position in the
+ * token sequence, or source region changes. Newly introduced token occurrences must receive distinct identities.
  */
 public interface NormalizableLanguage extends Language {
     /**

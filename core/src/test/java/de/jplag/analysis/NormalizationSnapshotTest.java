@@ -3,6 +3,7 @@ package de.jplag.analysis;
 import static de.jplag.analysis.SubmissionCorrespondenceTest.run;
 import static de.jplag.analysis.SubmissionCorrespondenceTest.snapshot;
 import static de.jplag.analysis.SubmissionCorrespondenceTest.submission;
+import static de.jplag.analysis.SubmissionCorrespondenceTest.withIdentity;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -13,7 +14,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
@@ -27,73 +27,34 @@ class NormalizationSnapshotTest {
     private static final SourceRegion DECLARATION = new SourceRegion(SOURCE, 2, 3, 2, 9);
     private static final SourceRegion CALL = new SourceRegion(SOURCE, 4, 1, 4, 16);
     private static final SourceRegion BLOCK = new SourceRegion(SOURCE, 6, 8, 8, 2);
-    private static final SourceRegion OTHER_DECLARATION = new SourceRegion(Path.of("other", "Example.java"), 2, 3, 2, 9);
 
     @Test
-    void legacyKeysUseExactNormalizedRegionsAndAllowDuplicates() {
-        var declaration = new TypeOnlyToken(DECLARATION_TYPE, DECLARATION);
-        var unrelatedCall = new TypeOnlyToken(DECLARATION_TYPE, CALL);
-        var equivalentPath = SOURCE.resolveSibling(Path.of("nested", "..", SOURCE.getFileName().toString()));
-        var overlappingRegion = new SourceRegion(SOURCE, 2, 3, 2, 10);
-        var streams = streams(List.of(declaration, unrelatedCall), List.of(new TypeOnlyToken(CALL_TYPE, DECLARATION),
-                token(equivalentPath, DECLARATION), token(overlappingRegion), token(OTHER_DECLARATION)));
+    void sameSpanOccurrencesStayDistinctAcrossReorderingAndChangesToRegionAndType() {
+        var streams = streams(List.of(token(DECLARATION, "first"), token(DECLARATION, "second")),
+                List.of(token(DECLARATION, "second"), token(CALL_TYPE, CALL, "first")));
         var original = streams.getFirst().tokens();
         var changed = streams.getLast().tokens();
 
-        assertEquals(declaration, unrelatedCall);
         assertNotNull(original.getFirst().correspondenceKey());
-        assertEquals(original.getFirst().correspondenceKey(), changed.getFirst().correspondenceKey());
-        assertEquals(original.getFirst().correspondenceKey(), changed.get(1).correspondenceKey());
-        assertNotEquals(original.getFirst().correspondenceKey(), original.get(1).correspondenceKey());
-        assertNotEquals(original.getFirst().correspondenceKey(), changed.get(2).correspondenceKey());
-        assertNotEquals(original.getFirst().correspondenceKey(), changed.get(3).correspondenceKey());
-        assertTrue(changed.stream().allMatch(token -> token.correspondenceKey() != null));
-    }
-
-    @Test
-    void identityKeysSurviveReorderingAndChangesToRegionAndType() {
-        var streams = streams(List.of(Token.fileEnd(SOURCE.toFile()), identityToken(DECLARATION, "first"), identityToken(DECLARATION, "second")),
-                List.of(identityToken(DECLARATION, "second"), new IdentityToken(CALL_TYPE, OTHER_DECLARATION, "first")));
-        var original = streams.getFirst().tokens();
-        var changed = streams.getLast().tokens();
-
         assertNotNull(original.get(1).correspondenceKey());
-        assertNotNull(original.get(2).correspondenceKey());
-        assertEquals(original.get(1).correspondenceKey(), changed.get(1).correspondenceKey());
-        assertEquals(original.get(2).correspondenceKey(), changed.getFirst().correspondenceKey());
-        assertNotEquals(original.get(1).correspondenceKey(), original.get(2).correspondenceKey());
-        assertNull(original.getFirst().correspondenceKey());
+        assertEquals(original.getFirst().correspondenceKey(), changed.get(1).correspondenceKey());
+        assertEquals(original.get(1).correspondenceKey(), changed.getFirst().correspondenceKey());
+        assertNotEquals(original.getFirst().correspondenceKey(), original.get(1).correspondenceKey());
         assertEquals("call", changed.get(1).type());
-        assertEquals(OTHER_DECLARATION, changed.get(1).region());
+        assertEquals(CALL, changed.get(1).region());
     }
 
     @Test
-    void eachTokenSuppliesItsOwnIdentityEvenInMixedStreams() {
-        var streams = streams(List.of(token(DECLARATION), token(CALL)), List.of(identityToken(DECLARATION, "node"), token(CALL)),
-                List.of(identityToken(DECLARATION, null), token(CALL)));
-        var legacy = streams.getFirst().tokens();
-        var explicit = streams.get(1).tokens();
-        var untracked = streams.getLast().tokens();
-
-        assertNotNull(legacy.getFirst().correspondenceKey());
-        assertNotNull(legacy.get(1).correspondenceKey());
-        assertNotNull(explicit.getFirst().correspondenceKey());
-        assertNotEquals(legacy.getFirst().correspondenceKey(), explicit.getFirst().correspondenceKey());
-        assertEquals(legacy.get(1).correspondenceKey(), explicit.get(1).correspondenceKey());
-        assertNull(untracked.getFirst().correspondenceKey());
-        assertEquals(legacy.get(1).correspondenceKey(), untracked.get(1).correspondenceKey());
-    }
-
-    @Test
-    void duplicateExplicitIdentityWithinAStreamIsRejected() {
-        var duplicate = List.of(identityToken(DECLARATION, "duplicate"), identityToken(CALL, "duplicate"));
+    void duplicateOccurrenceKeysWithinAStreamAreRejected() {
+        var duplicate = List.of(token(DECLARATION, "duplicate"), token(CALL, "duplicate"));
 
         assertThrows(IllegalStateException.class, () -> streams(duplicate));
     }
 
     @Test
     void identityKeysAreRetainedWithoutUsableSourceRegions() {
-        var streams = streams(List.of(identityToken(null, "node")), List.of(identityToken(DECLARATION, "node")));
+        var unlocated = new Token(DECLARATION_TYPE, SOURCE.toFile(), Token.NO_VALUE, Token.NO_VALUE, Token.NO_VALUE, Token.NO_VALUE, Token.NO_VALUE);
+        var streams = streams(List.of(withIdentity(unlocated, "node")), List.of(token(DECLARATION, "node")));
         var unavailable = streams.getFirst().tokens().getFirst();
         var located = streams.getLast().tokens().getFirst();
 
@@ -103,25 +64,19 @@ class NormalizationSnapshotTest {
     }
 
     @Test
-    void fileEndsAndUnlocatedLegacyTokensHaveNoKeys() {
-        Token unknown = new Token(DECLARATION_TYPE, SOURCE.toFile(), Token.NO_VALUE, Token.NO_VALUE, Token.NO_VALUE, Token.NO_VALUE, Token.NO_VALUE);
-        var streams = streams(List.of(token(DECLARATION), Token.fileEnd(SOURCE.toFile()), unknown), List.of(token(DECLARATION), Token.fileEnd(null)));
-        var original = streams.getFirst().tokens();
-        var changed = streams.getLast().tokens();
+    void fileEndsAreExcludedFromCorrespondenceEvenWithAnOccurrenceKey() {
+        var marker = withIdentity(Token.fileEnd(SOURCE.toFile()), "file-end");
+        var fileEnd = streams(List.of(marker)).getFirst().tokens().getFirst();
 
-        assertNotNull(original.getFirst().correspondenceKey());
-        assertEquals(original.getFirst().correspondenceKey(), changed.getFirst().correspondenceKey());
-        assertTrue(original.get(1).fileEnd());
-        assertNull(original.get(1).region());
-        assertNull(original.get(1).correspondenceKey());
-        assertNull(changed.get(1).correspondenceKey());
-        assertNull(original.get(2).correspondenceKey());
+        assertTrue(fileEnd.fileEnd());
+        assertNull(fileEnd.region());
+        assertNull(fileEnd.correspondenceKey());
     }
 
     @Test
     void tokensAbsentFromTheBaselineStillMatchAcrossLaterRuns() {
-        var streams = streams(List.of(identityToken(DECLARATION, "baseline")), List.of(identityToken(CALL, "added")),
-                List.of(identityToken(BLOCK, "added"), identityToken(DECLARATION, "baseline")));
+        var streams = streams(List.of(token(DECLARATION, "baseline")), List.of(token(CALL, "added")),
+                List.of(token(BLOCK, "added"), token(DECLARATION, "baseline")));
         var baseline = streams.getFirst().tokens().getFirst();
         var added = streams.get(1).tokens().getFirst();
         var last = streams.getLast().tokens();
@@ -142,48 +97,12 @@ class NormalizationSnapshotTest {
         return snapshot(runs.toArray(ConfigurationResult[]::new)).submissions().get(root.toAbsolutePath().normalize()).streams();
     }
 
-    private static Token identityToken(SourceRegion region, String identity) {
-        return new IdentityToken(DECLARATION_TYPE, region, identity);
+    private static Token token(SourceRegion region, String identity) {
+        return token(DECLARATION_TYPE, region, identity);
     }
 
-    private static final class IdentityToken extends Token {
-        private final String identity;
-
-        private IdentityToken(TokenType type, SourceRegion region, String identity) {
-            super(type, region == null ? null : region.file().toFile(), region == null ? Token.NO_VALUE : region.startLine(),
-                    region == null ? Token.NO_VALUE : region.startColumn(), region == null ? Token.NO_VALUE : region.endLine(),
-                    region == null ? Token.NO_VALUE : region.endColumn(), Token.NO_VALUE);
-            this.identity = identity;
-        }
-
-        @Override
-        public Optional<String> identity() {
-            return Optional.ofNullable(identity);
-        }
-    }
-
-    private static Token token(SourceRegion region) {
-        return token(region.file(), region);
-    }
-
-    private static Token token(Path file, SourceRegion region) {
-        return new Token(DECLARATION_TYPE, file.toFile(), region.startLine(), region.startColumn(), region.endLine(), region.endColumn(),
-                Token.NO_VALUE);
-    }
-
-    private static final class TypeOnlyToken extends Token {
-        private TypeOnlyToken(TokenType type, SourceRegion region) {
-            super(type, region.file().toFile(), region.startLine(), region.startColumn(), region.endLine(), region.endColumn(), Token.NO_VALUE);
-        }
-
-        @Override
-        public boolean equals(Object other) {
-            return other instanceof TypeOnlyToken token && getType().equals(token.getType());
-        }
-
-        @Override
-        public int hashCode() {
-            return getType().hashCode();
-        }
+    private static Token token(TokenType type, SourceRegion region, String identity) {
+        return withIdentity(new Token(type, region.file().toFile(), region.startLine(), region.startColumn(), region.endLine(), region.endColumn(),
+                Token.NO_VALUE), identity);
     }
 }

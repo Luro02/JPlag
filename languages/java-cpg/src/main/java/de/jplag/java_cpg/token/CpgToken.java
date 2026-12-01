@@ -38,7 +38,6 @@ public final class CpgToken extends Token {
     private static final int MULTILINE_TOKEN_LENGTH = 1024;
 
     private final Name name;
-    private final String identity;
 
     /**
      * Adds a new {@link Token} for the given {@link TokenType} and {@link Node}.
@@ -66,24 +65,10 @@ public final class CpgToken extends Token {
         return Optional.of(new CpgToken(type, file, newRegion, calculateLength(newRegion), node.getName(), identity));
     }
 
-    /**
-     * Creates a token with its correlation identity detached from the graph.
-     * @param tokenType the token type
-     * @param file the source file
-     * @param region the source region
-     * @param length the length of the represented code
-     * @param name the represented node's name
-     * @param identity the detached correlation identity, if known
-     */
     private CpgToken(TokenType tokenType, File file, Region region, int length, Name name, String identity) {
         super(tokenType, file, region.startLine, region.startColumn, region.getEndLine(), region.getEndColumn(), length);
         this.name = name;
-        this.identity = identity;
-    }
-
-    @Override
-    public Optional<String> identity() {
-        return Optional.ofNullable(identity);
+        this.assignIdentity(identity);
     }
 
     @Override
@@ -117,8 +102,10 @@ public final class CpgToken extends Token {
     }
 
     static CpgToken fileEnd(TranslationUnitDeclaration translationUnitDeclaration) {
-        return new CpgToken(FILE_END, new File(translationUnitDeclaration.getName().toString()), new Region(-1, -1, -1, -1), -1,
-                translationUnitDeclaration.getName(), null);
+        var file = new File(translationUnitDeclaration.getName().toString());
+
+        return new CpgToken(FILE_END, file, new Region(-1, -1, -1, -1), -1, translationUnitDeclaration.getName(),
+                "%s:FILE_END".formatted(file.toPath().toAbsolutePath().normalize()));
     }
 
     private static Region calculateNewRegion(Node node, PhysicalLocation location, File file, boolean isEndToken, TokenType type) {

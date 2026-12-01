@@ -1,5 +1,6 @@
 package de.jplag.java_cpg.token;
 
+import static de.jplag.SharedTokenType.FILE_END;
 import static de.jplag.java_cpg.token.CpgTokenType.ELSE_BLOCK_BEGIN;
 import static de.jplag.java_cpg.token.CpgTokenType.FOR_BLOCK_BEGIN;
 import static de.jplag.java_cpg.token.CpgTokenType.FOR_BLOCK_END;
@@ -21,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -51,8 +53,13 @@ class TokenIdentityTest {
         assertEquals(first.keySet(), repeated.keySet());
         assertEquals(first.keySet(), reversed.keySet());
         for (var entry : first.entrySet()) {
-            assertEquals(sourceOf(entry.getValue()), sourceOf(repeated.get(entry.getKey())));
-            assertEquals(sourceOf(entry.getValue()), sourceOf(reversed.get(entry.getKey())));
+            if (entry.getValue().getType() == FILE_END) {
+                assertEquals(entry.getValue().getFile(), repeated.get(entry.getKey()).getFile());
+                assertEquals(entry.getValue().getFile(), reversed.get(entry.getKey()).getFile());
+            } else {
+                assertEquals(sourceOf(entry.getValue()), sourceOf(repeated.get(entry.getKey())));
+                assertEquals(sourceOf(entry.getValue()), sourceOf(reversed.get(entry.getKey())));
+            }
             assertEquals(entry.getValue().getType(), reversed.get(entry.getKey()).getType());
         }
     }
@@ -118,11 +125,12 @@ class TokenIdentityTest {
     }
 
     private static String identity(Token token) {
-        return token.identity().orElseThrow();
+        String key = token.identity();
+        assertNotNull(key);
+        return key;
     }
 
     private static Map<String, Token> trackedTokensByIdentity(Collection<Token> tokens) {
-        return tokens.stream().filter(token -> token.identity().isPresent())
-                .collect(Collectors.toMap(TokenIdentityTest::identity, Function.identity()));
+        return tokens.stream().collect(Collectors.toMap(TokenIdentityTest::identity, Function.identity()));
     }
 }

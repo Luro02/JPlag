@@ -122,12 +122,16 @@ class NormalizationReportWriterTest {
         File file = first.getFiles().iterator().next();
         doReturn(Map.of(file, 5)).when(first).getTokenCountPerFile();
         File unavailable = directory.resolve("not-archived.java").toFile();
-        List<Token> baselineTokens = List.of(token(file, 1), Token.fileEnd(file), token(file, 1), token(file, 4), token(unavailable, 1),
-                token(unavailable, 4), new Token(STATEMENT, file, -1, -1, -1, -1, -1), Token.fileEnd(file));
+        Token unlocated = new Token(STATEMENT, file, -1, -1, -1, -1, -1);
+        unlocated.assignIdentity("unlocated-statement");
+        List<Token> baselineTokens = List.of(token(file, 1, "main-statement"), fileEnd(file), token(file, 1, "same-region-statement"),
+                token(file, 4, "baseline-statement"), token(unavailable, 1, "unavailable-statement"), token(unavailable, 4, "baseline-unavailable"),
+                unlocated, fileEnd(unavailable));
         first.setTokenList(baselineTokens);
         var baseline = new ConfigurationResult(List.of(), result(false, first, second, excluded));
-        first.setTokenList(List.of(token(file, 1), token(file, 1), token(file, 1), token(file, 8), token(unavailable, 1), token(unavailable, 8),
-                Token.fileEnd(file)));
+        first.setTokenList(List.of(token(file, 1, "main-statement"), token(file, 1, "same-region-statement"), token(file, 1, "added-statement"),
+                token(file, 8, "reporting-statement"), token(unavailable, 1, "unavailable-statement"), token(unavailable, 8, "reporting-unavailable"),
+                fileEnd(file)));
         var reporting = result(true, first, second, excluded);
         var fullyNormalized = new ConfigurationResult(List.of(() -> "Z", () -> "A"), reporting);
         reporting.setNormalizationAnalysis(
@@ -195,10 +199,15 @@ class NormalizationReportWriterTest {
         JsonNode reportingTokens = reportingStream.get("tokens");
         JsonNode sharedKey = tokens.get(0).get("correspondenceKey");
         assertTrue(sharedKey.isIntegralNumber());
-        assertEquals(sharedKey, tokens.get(2).get("correspondenceKey"));
-        for (int index = 0; index < 3; index++) {
-            assertEquals(sharedKey, reportingTokens.get(index).get("correspondenceKey"));
-        }
+        assertEquals(sharedKey, reportingTokens.get(0).get("correspondenceKey"));
+        JsonNode sameRegionKey = tokens.get(2).get("correspondenceKey");
+        assertTrue(sameRegionKey.isIntegralNumber());
+        assertNotEquals(sharedKey, sameRegionKey);
+        assertEquals(sameRegionKey, reportingTokens.get(1).get("correspondenceKey"));
+        JsonNode addedKey = reportingTokens.get(2).get("correspondenceKey");
+        assertTrue(addedKey.isIntegralNumber());
+        assertNotEquals(sharedKey, addedKey);
+        assertNotEquals(sameRegionKey, addedKey);
         JsonNode baselineOnlyKey = tokens.get(3).get("correspondenceKey");
         JsonNode reportingOnlyKey = reportingTokens.get(3).get("correspondenceKey");
         assertTrue(baselineOnlyKey.isIntegralNumber());
@@ -214,7 +223,7 @@ class NormalizationReportWriterTest {
         assertTrue(tokens.get(5).get("correspondenceKey").isIntegralNumber());
         assertTrue(reportingTokens.get(5).get("correspondenceKey").isIntegralNumber());
         assertNotEquals(tokens.get(5).get("correspondenceKey"), reportingTokens.get(5).get("correspondenceKey"));
-        assertTrue(tokens.get(6).get("correspondenceKey").isNull());
+        assertTrue(tokens.get(6).get("correspondenceKey").isIntegralNumber());
     }
 
     @Test
@@ -223,7 +232,7 @@ class NormalizationReportWriterTest {
         var second = submission("second");
         var baseline = new ConfigurationResult(List.of(), result(false, first, second));
         File file = first.getFiles().iterator().next();
-        first.setTokenList(List.of(token(file, 1), Token.fileEnd(file)));
+        first.setTokenList(List.of(token(file, 1, "main-statement"), fileEnd(file)));
         var reporting = result(true, first, second);
         var normalized = new ConfigurationResult(List.of(), reporting);
         reporting.setNormalizationAnalysis(NormalizationSnapshot.from(new NormalizationAnalysis.Result(List.of(baseline, normalized), normalized)));
@@ -244,18 +253,18 @@ class NormalizationReportWriterTest {
         var first = spy(submission("first"));
         var second = submission("second");
         File file = first.getFiles().iterator().next();
-        Token original = identityToken(file, 1, "changed");
-        Token unchanged = identityToken(file, 3, "unchanged");
-        Token removed = identityToken(file, 5, "removed");
-        Token changed = identityToken(file, 2, "changed");
-        Token added = identityToken(file, 4, "added");
-        Token fileEnd = Token.fileEnd(file);
+        Token original = token(file, 1, "changed");
+        Token unchanged = token(file, 3, "unchanged");
+        Token removed = token(file, 5, "removed");
+        Token changed = token(() -> "rewritten statement", file, 1, "changed");
+        Token added = token(file, 4, "added");
+        Token fileEnd = fileEnd(file);
         List<Token> before = List.of(original, unchanged, removed, fileEnd);
         List<Token> after = List.of(changed, unchanged, added, fileEnd);
 
         first.setTokenList(before);
         File secondFile = second.getFiles().iterator().next();
-        second.setTokenList(List.of(token(secondFile, 1), token(secondFile, 3), Token.fileEnd(secondFile)));
+        second.setTokenList(List.of(token(secondFile, 1, "main-statement"), token(secondFile, 3, "second-statement"), fileEnd(secondFile)));
         var baseline = new ConfigurationResult(List.of(), result(false, first, second));
         var recorder = new DeltaRecorder();
         recorder.initialize(() -> before);
@@ -285,9 +294,9 @@ class NormalizationReportWriterTest {
         var first = submission("first");
         var second = submission("second");
         File file = first.getFiles().iterator().next();
-        first.setTokenList(List.of(Token.fileEnd(file), identityToken(file, 1, "private-node-anchor"), identityToken(file, 1, null)));
+        first.setTokenList(List.of(fileEnd(file), token(file, 1, "private-node-anchor"), token(file, 1, "same-region-statement")));
         var baseline = new ConfigurationResult(List.of(), result(false, first, second));
-        first.setTokenList(List.of(identityToken(file, 8, "private-node-anchor"), identityToken(file, 8, null), Token.fileEnd(file)));
+        first.setTokenList(List.of(token(file, 8, "private-node-anchor"), token(file, 8, "same-region-statement"), fileEnd(file)));
         var reporting = result(true, first, second);
         var normalized = new ConfigurationResult(List.of(), reporting);
         reporting.setNormalizationAnalysis(NormalizationSnapshot.from(new NormalizationAnalysis.Result(List.of(baseline, normalized), normalized)));
@@ -307,9 +316,11 @@ class NormalizationReportWriterTest {
         assertTrue(baselineTokens.get(0).get("correspondenceKey").isNull());
         assertTrue(reportingTokens.get(2).get("correspondenceKey").isNull());
         assertFalse(baselineTokens.get(2).get("region").isNull());
-        assertTrue(baselineTokens.get(2).get("correspondenceKey").isNull());
         assertFalse(reportingTokens.get(1).get("region").isNull());
-        assertTrue(reportingTokens.get(1).get("correspondenceKey").isNull());
+        JsonNode sameRegionKey = baselineTokens.get(2).get("correspondenceKey");
+        assertTrue(sameRegionKey.isIntegralNumber());
+        assertNotEquals(baselineToken.get("correspondenceKey"), sameRegionKey);
+        assertEquals(sameRegionKey, reportingTokens.get(1).get("correspondenceKey"));
 
         assertEquals(Set.of("streams"), fields(data));
         assertEquals(Set.of("index", "type", "region", "transformations", "fileEnd", "correspondenceKey"), fields(baselineToken));
@@ -323,9 +334,9 @@ class NormalizationReportWriterTest {
         File file = first.getFiles().iterator().next();
         doReturn(Map.of(file, 2)).when(first).getTokenCountPerFile();
         File unarchived = directory.resolve("private-unarchived.java").toFile();
-        first.setTokenList(List.of(identityToken(unarchived, 1, "unarchived"), identityToken(file, 1, "archived")));
+        first.setTokenList(List.of(token(unarchived, 1, "unarchived"), token(file, 1, "archived")));
         var baseline = new ConfigurationResult(List.of(), result(false, first, second));
-        first.setTokenList(List.of(identityToken(file, 8, "unarchived"), identityToken(file, 8, "archived")));
+        first.setTokenList(List.of(token(file, 8, "unarchived"), token(file, 8, "archived")));
         var reporting = result(true, first, second);
         var normalized = new ConfigurationResult(List.of(), reporting);
         reporting.setNormalizationAnalysis(NormalizationSnapshot.from(new NormalizationAnalysis.Result(List.of(baseline, normalized), normalized)));
@@ -355,13 +366,11 @@ class NormalizationReportWriterTest {
         var second = submission("second");
         var third = submission("third");
         File file = second.getFiles().iterator().next();
-        second.setTokenList(List.of(identityToken(file, 1, "private-common-anchor"), Token.fileEnd(file)));
+        second.setTokenList(List.of(token(file, 1, "private-common-anchor"), fileEnd(file)));
         var baseline = new ConfigurationResult(List.of(), result(false, first, second));
-        second.setTokenList(
-                List.of(identityToken(file, 4, "private-common-anchor"), identityToken(file, 4, "private-added-anchor"), Token.fileEnd(file)));
+        second.setTokenList(List.of(token(file, 4, "private-common-anchor"), token(file, 4, "private-added-anchor"), fileEnd(file)));
         var middle = new ConfigurationResult(List.of(() -> "middle"), result(true, second, third));
-        second.setTokenList(
-                List.of(identityToken(file, 8, "private-common-anchor"), identityToken(file, 8, "private-added-anchor"), Token.fileEnd(file)));
+        second.setTokenList(List.of(token(file, 8, "private-common-anchor"), token(file, 8, "private-added-anchor"), fileEnd(file)));
         var reporting = new ConfigurationResult(List.of(() -> "last"), result(true, first, second, third));
         var snapshot = NormalizationSnapshot.from(new NormalizationAnalysis.Result(List.of(baseline, middle, reporting), reporting));
         var writer = new TestableReportWriter();
@@ -464,7 +473,7 @@ class NormalizationReportWriterTest {
         Files.createDirectories(file.getParent());
         Files.writeString(file, "class Main {}\n");
         var submission = new Submission(name, root.toFile(), true, List.of(file.toFile()), new JavaLanguage());
-        submission.setTokenList(List.of(token(file.toFile(), 1), Token.fileEnd(file.toFile())));
+        submission.setTokenList(List.of(token(file.toFile(), 1, "main-statement"), fileEnd(file.toFile())));
         return submission;
     }
 
@@ -490,22 +499,20 @@ class NormalizationReportWriterTest {
         return writer;
     }
 
-    private Token token(File file, int line) {
-        return new Token(STATEMENT, file, line, 2, line + 1, 7, Token.NO_VALUE);
+    private Token token(File file, int line, String identity) {
+        return token(STATEMENT, file, line, identity);
     }
 
-    private Token identityToken(File file, int line, String identity) {
-        class IdentifiedToken extends Token {
-            IdentifiedToken() {
-                super(STATEMENT, file, line, 2, line + 1, 7, Token.NO_VALUE);
-            }
+    private Token token(TokenType type, File file, int line, String identity) {
+        Token token = new Token(type, file, line, 2, line + 1, 7, Token.NO_VALUE);
+        token.assignIdentity(identity);
+        return token;
+    }
 
-            @Override
-            public Optional<String> identity() {
-                return Optional.ofNullable(identity);
-            }
-        }
-        return new IdentifiedToken();
+    private Token fileEnd(File file) {
+        Token token = Token.fileEnd(file);
+        token.assignIdentity("file-end:" + file.getPath());
+        return token;
     }
 
     private JsonNode json(TestableReportWriter writer, String path) {
