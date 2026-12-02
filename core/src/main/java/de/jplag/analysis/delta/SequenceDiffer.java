@@ -11,7 +11,9 @@ import java.util.SequencedCollection;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 
+import de.jplag.analysis.delta.operators.Delete;
 import de.jplag.analysis.delta.operators.Edit;
+import de.jplag.analysis.delta.operators.Insert;
 import de.jplag.analysis.delta.operators.Move;
 import de.jplag.analysis.delta.operators.Replace;
 import de.jplag.analysis.delta.operators.Swap;
@@ -66,7 +68,7 @@ record SequenceDiffer<T, K>(Function<? super T, ? extends K> identity, BiPredica
                 .reorder(prefix, groups, afterOrder);
 
         // This reproduces the stream after phases 1 and 2 have been applied:
-        var intermediate = builder.delta().apply(new ArrayList<>(before));
+        var intermediate = builder.delta().apply(before);
         // The group indices still refer to the original token stream, but they should refer to the
         // indices of the intermediate stream, this is resolved here:
         var aligned = realign(prefix, afterOrder);
@@ -104,13 +106,19 @@ record SequenceDiffer<T, K>(Function<? super T, ? extends K> identity, BiPredica
                 continue;
             }
 
-            builder.replace(new Range(source + 1, beforeEnd), after.subList(target + 1, afterEnd));
+            var sourceGap = new Range(source + 1, beforeEnd);
+            var targetGap = new Range(target + 1, afterEnd);
+
+            builder.replace(sourceGap, targetGap.subList(after));
 
             beforeEnd = source;
             afterEnd = target;
         }
 
-        builder.replace(new Range(beforeRange.start(), beforeEnd), after.subList(afterRange.start(), afterEnd));
+        var sourceGap = new Range(beforeRange.start(), beforeEnd);
+        var targetGap = new Range(afterRange.start(), afterEnd);
+
+        builder.replace(sourceGap, targetGap.subList(after));
 
         return builder.delta();
     }
@@ -122,12 +130,24 @@ record SequenceDiffer<T, K>(Function<? super T, ? extends K> identity, BiPredica
             this.edits = new ArrayList<>();
         }
 
-        private DeltaBuilder<T> replace(Range range, List<? extends T> replacement) {
-            if (range.isEmpty() && replacement.isEmpty()) {
-                return this;
+        private DeltaBuilder<T> replace(Range range, SequencedCollection<? extends T> replacement) {
+            if (range.isEmpty()) {
+                return this.insert(range.start(), replacement);
+            }
+
+            if (replacement.isEmpty()) {
+                return this.delete(range);
             }
 
             this.edits.add(new Replace<>(range, replacement));
+
+            return this;
+        }
+
+        private DeltaBuilder<T> insert(int position, SequencedCollection<? extends T> elements) {
+            if (!elements.isEmpty()) {
+                this.edits.add(new Insert<>(position, elements));
+            }
 
             return this;
         }
@@ -149,7 +169,11 @@ record SequenceDiffer<T, K>(Function<? super T, ? extends K> identity, BiPredica
         }
 
         private DeltaBuilder<T> delete(Range range) {
-            return this.replace(range, List.of());
+            if (!range.isEmpty()) {
+                this.edits.add(new Delete<>(range));
+            }
+
+            return this;
         }
 
         // This adds delete operations for tokens that have been deleted:
@@ -297,10 +321,9 @@ record SequenceDiffer<T, K>(Function<? super T, ? extends K> identity, BiPredica
             }
 
             var first = correspondences.get(start);
-            var last = correspondences.get(end - 1);
+            int length = end - start;
 
-            groups.add(new CorrespondenceGroup(new Range(first.beforeIndex(), last.beforeIndex() + 1),
-                    new Range(first.afterIndex(), last.afterIndex() + 1)));
+            groups.add(new CorrespondenceGroup(Range.withLength(first.beforeIndex(), length), Range.withLength(first.afterIndex(), length)));
 
             start = end;
         }

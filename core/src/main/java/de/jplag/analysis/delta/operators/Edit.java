@@ -1,11 +1,10 @@
 package de.jplag.analysis.delta.operators;
 
-// TODO: We can introduce more edits based on the two fundamental ones called Move and Replace,
-//
-// For consideration would be the following:
-// - Addition (Insert would fit better)
-// - Deletion (may be called Remove?)
-// - Modification
-// - Permutation
-public sealed interface Edit<T> permits Move, Replace, Swap {
+/**
+ * Represents an operation that modifies an ordered sequence of elements.
+ * <p>
+ * All indices and ranges refer to the sequence immediately before the operation is applied, unless specified otherwise.
+ * @param <T> the element type
+ */
+public sealed interface Edit<T> permits Insert, Delete, Replace, Move, Swap, Permute {
 }
