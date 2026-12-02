@@ -4,9 +4,13 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.SequencedCollection;
 
+import de.jplag.analysis.delta.operators.Delete;
 import de.jplag.analysis.delta.operators.Edit;
+import de.jplag.analysis.delta.operators.Insert;
 import de.jplag.analysis.delta.operators.Move;
+import de.jplag.analysis.delta.operators.Permute;
 import de.jplag.analysis.delta.operators.Replace;
 import de.jplag.analysis.delta.operators.Swap;
 
@@ -19,11 +23,13 @@ public record Delta<T>(List<? extends Edit<T>> edits) {
         return edits.isEmpty();
     }
 
-    public List<T> apply(List<T> original) {
-        var result = new ArrayList<>(original);
+    public List<T> apply(SequencedCollection<? extends T> original) {
+        var result = new ArrayList<T>(original);
 
         for (var edit : edits) {
             switch (edit) {
+                case Insert(var position, var elements) -> result.addAll(position, elements);
+                case Delete(var range) -> result.subList(range.start(), range.end()).clear();
                 case Replace(var range, var replacement) -> replace(result, range, replacement);
                 case Move(Range(var start, var end), var destination) -> {
                     var moved = new ArrayList<>(result.subList(start, end));
@@ -37,6 +43,7 @@ public record Delta<T>(List<? extends Edit<T>> edits) {
                     replace(result, right, leftValues);
                     replace(result, left, rightValues);
                 }
+                case Permute() -> throw new IllegalStateException("Unimplemented");
             }
         }
 
