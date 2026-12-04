@@ -80,7 +80,7 @@ class NormalizationReportWriterTest {
         var baseline = capture(0, List.of(), result(false, first, second));
         var reporting = result(true, first, second);
         var normalized = capture(1, List.of("selected"), reporting);
-        var snapshot = NormalizationSnapshot.from(List.of(baseline, normalized), normalized);
+        var snapshot = NormalizationSnapshot.from(List.of(baseline, normalized));
         reporting.setNormalizationAnalysis(snapshot);
         Path archive = directory.resolve("normalization.jplag");
 
@@ -139,7 +139,7 @@ class NormalizationReportWriterTest {
                 fileEnd(file)));
         var reporting = result(true, first, second, excluded);
         var fullyNormalized = capture(1, List.of("Z", "A"), reporting);
-        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, fullyNormalized), fullyNormalized));
+        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, fullyNormalized)));
         var writer = export(reporting);
         JsonNode metadata = json(writer, "normalizationAnalysis.json");
 
@@ -191,7 +191,8 @@ class NormalizationReportWriterTest {
         assertEquals(1, region.get("startLine").asInt());
         assertEquals(2, region.get("startColumn").asInt());
         assertEquals(2, region.get("endLine").asInt());
-        assertEquals(7, region.get("endColumn").asInt());
+        // The token's final character is in column 7, so its exclusive region ends at column 8.
+        assertEquals(8, region.get("endColumn").asInt());
         assertTrue(tokens.get(4).get("region").isNull());
         assertTrue(tokens.get(5).get("region").isNull());
         assertTrue(tokens.get(6).get("region").isNull());
@@ -238,7 +239,7 @@ class NormalizationReportWriterTest {
         first.setTokenList(List.of(token(file, 1, "main-statement"), fileEnd(file)));
         var reporting = result(true, first, second);
         var normalized = capture(1, List.of(), reporting);
-        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized), normalized));
+        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized)));
         Files.delete(file);
         var writer = new TestableReportWriter() {
             @Override
@@ -288,7 +289,7 @@ class NormalizationReportWriterTest {
         doReturn(Optional.of(recorder.complete(after))).when(first).getNormalizationHistory();
         var reporting = result(true, List.of(new Match(0, 0, 1, 1), new Match(1, 1, 1, 1)), first, second);
         var normalized = capture(1, List.of("rewrite"), reporting);
-        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized), normalized));
+        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized)));
 
         var writer = export(reporting);
 
@@ -315,7 +316,7 @@ class NormalizationReportWriterTest {
         first.setTokenList(List.of(token(file, 8, "private-node-anchor"), token(file, 8, "same-region-statement"), fileEnd(file)));
         var reporting = result(true, first, second);
         var normalized = capture(1, List.of(), reporting);
-        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized), normalized));
+        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized)));
 
         JsonNode data = json(export(reporting), "normalization/first.json");
 
@@ -352,7 +353,7 @@ class NormalizationReportWriterTest {
         first.setTokenList(List.of(token(file, 8, "unarchived"), token(file, 8, "archived")));
         var reporting = result(true, first, second);
         var normalized = capture(1, List.of(), reporting);
-        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized), normalized));
+        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized)));
 
         JsonNode data = json(export(reporting), "normalization/first.json");
 
@@ -385,7 +386,7 @@ class NormalizationReportWriterTest {
         var middle = capture(1, List.of("middle"), result(true, second, third));
         second.setTokenList(List.of(token(file, 8, "private-common-anchor"), token(file, 8, "private-added-anchor"), fileEnd(file)));
         var reporting = capture(2, List.of("last"), result(true, first, second, third));
-        var snapshot = NormalizationSnapshot.from(List.of(baseline, middle, reporting), reporting);
+        var snapshot = NormalizationSnapshot.from(List.of(baseline, middle, reporting));
         var missing = submission("missing");
         var report = result(true, first, second, third, missing);
         doReturn(List.of(new JPlagComparison(first, second, List.of(), List.of()), new JPlagComparison(third, missing, List.of(), List.of())))
@@ -435,7 +436,7 @@ class NormalizationReportWriterTest {
         List<String> selection = new ArrayList<>(List.of("first", "second"));
         var result = result(true, first);
         var reporting = capture(1, selection, result);
-        var snapshot = NormalizationSnapshot.from(List.of(baseline, reporting), reporting);
+        var snapshot = NormalizationSnapshot.from(List.of(baseline, reporting));
         first.setTokenList(List.of());
         selection.clear();
         result.setNormalizationAnalysis(snapshot);
@@ -544,7 +545,7 @@ class NormalizationReportWriterTest {
     private JsonNode json(TestableReportWriter writer, String path) {
         Object entry = writer.getJsonEntry(RelativePath.of(path.split("/")));
         assertNotNull(entry, path);
-        return MAPPER.valueToTree(entry);
+        return entry instanceof String json ? MAPPER.readTree(json) : MAPPER.valueToTree(entry);
     }
 
     private Set<String> fields(JsonNode node) {

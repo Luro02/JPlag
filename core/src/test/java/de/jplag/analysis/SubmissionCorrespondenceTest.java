@@ -6,11 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import de.jplag.Submission;
 import de.jplag.SubmissionSet;
@@ -19,6 +22,7 @@ import de.jplag.TokenType;
 import de.jplag.analysis.NormalizationSnapshot.CapturedRun;
 import de.jplag.analysis.NormalizationSnapshot.Configuration;
 import de.jplag.java.JavaLanguage;
+import de.jplag.java.JavaTokenType;
 
 class SubmissionCorrespondenceTest {
     private static final TokenType STATEMENT = () -> "statement";
@@ -41,12 +45,11 @@ class SubmissionCorrespondenceTest {
         var firstStreams = snapshot.submissions().get(FIRST_ROOT).streams();
         assertEquals(snapshot.configurations().stream().map(NormalizationSnapshot.Configuration::id).toList(),
                 List.copyOf(firstStreams.sequencedKeySet()));
-        assertNotNull(firstStreams.sequencedValues().getFirst().getFirst().correspondenceKey());
-        assertEquals(firstStreams.sequencedValues().getFirst().getFirst().correspondenceKey(),
-                firstStreams.sequencedValues().getLast().get(1).correspondenceKey());
+        assertNotNull(firstStreams.sequencedValues().getFirst().getFirst().identity());
+        assertEquals(firstStreams.sequencedValues().getFirst().getFirst().identity(), firstStreams.sequencedValues().getLast().get(1).identity());
         var secondStreams = snapshot.submissions().get(SECOND_ROOT).streams();
-        assertEquals(secondStreams.sequencedValues().getFirst().getFirst().correspondenceKey(),
-                secondStreams.sequencedValues().getLast().getFirst().correspondenceKey());
+        assertEquals(secondStreams.sequencedValues().getFirst().getFirst().identity(),
+                secondStreams.sequencedValues().getLast().getFirst().identity());
     }
 
     @Test
@@ -65,9 +68,8 @@ class SubmissionCorrespondenceTest {
         assertEquals(List.of(configurations.getFirst().id(), configurations.get(1).id()), List.copyOf(firstStreams.sequencedKeySet()));
         assertEquals(List.of(configurations.getFirst().id(), configurations.getLast().id()), List.copyOf(secondStreams.sequencedKeySet()));
         assertEquals(List.of(configurations.get(1).id(), configurations.getLast().id()), List.copyOf(thirdStreams.sequencedKeySet()));
-        assertNotNull(thirdStreams.sequencedValues().getFirst().getFirst().correspondenceKey());
-        assertEquals(thirdStreams.sequencedValues().getFirst().getFirst().correspondenceKey(),
-                thirdStreams.sequencedValues().getLast().getFirst().correspondenceKey());
+        assertNotNull(thirdStreams.sequencedValues().getFirst().getFirst().identity());
+        assertEquals(thirdStreams.sequencedValues().getFirst().getFirst().identity(), thirdStreams.sequencedValues().getLast().getFirst().identity());
     }
 
     @Test
@@ -84,9 +86,23 @@ class SubmissionCorrespondenceTest {
 
         assertEquals(originalTokens.stream().map(token -> SourceRegion.from(token).orElseThrow()).toList(),
                 original.stream().map(NormalizationSnapshot.TokenData::region).toList());
-        assertNotNull(original.getFirst().correspondenceKey());
-        assertEquals(original.getFirst().correspondenceKey(), updated.get(1).correspondenceKey());
-        assertEquals(original.get(1).correspondenceKey(), updated.getFirst().correspondenceKey());
+        assertNotNull(original.getFirst().identity());
+        assertEquals(original.getFirst().identity(), updated.get(1).identity());
+        assertEquals(original.get(1).identity(), updated.getFirst().identity());
+    }
+
+    @Test
+    void javaSourceRegionsConvertInclusiveTokenEnds(@TempDir Path directory) throws Exception {
+        List<String> source = List.of("package example;", "class Example {}");
+        Path file = Files.write(directory.resolve("Example.java"), source);
+        List<Token> tokens = new JavaLanguage().parse(Set.of(file), false);
+        Token packageToken = tokens.getFirst();
+        Token classEnd = tokens.stream().filter(token -> token.getType() == JavaTokenType.J_CLASS_END).findFirst().orElseThrow();
+
+        SourceRegion packageRegion = SourceRegion.from(packageToken).orElseThrow();
+        SourceRegion classEndRegion = SourceRegion.from(classEnd).orElseThrow();
+        assertEquals("package", source.getFirst().substring(packageRegion.startColumn() - 1, packageRegion.endColumn() - 1));
+        assertEquals("}", source.getLast().substring(classEndRegion.startColumn() - 1, classEndRegion.endColumn() - 1));
     }
 
     @Test
@@ -102,7 +118,7 @@ class SubmissionCorrespondenceTest {
     }
 
     static NormalizationSnapshot snapshot(CapturedRun... runs) {
-        return NormalizationSnapshot.from(List.of(runs), runs[runs.length - 1]);
+        return NormalizationSnapshot.from(List.of(runs));
     }
 
     static CapturedRun run(int index, Submission... validSubmissions) {

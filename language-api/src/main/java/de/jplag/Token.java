@@ -146,6 +146,18 @@ public class Token {
     }
 
     /**
+     * Returns the column just after the final character of this token. {@link #getEndColumn()} names the column of the
+     * final character itself, so by default this is one more: a closing brace in column 5 has an end column of 5 and an
+     * exclusive end column of 6. Tokens whose stored end column already lies after the final character override this
+     * method.
+     * @return the one-based column after the final character, or a negative value if the end column is unknown
+     */
+    public int getExclusiveEndColumn() {
+        int inclusiveEnd = getEndColumn();
+        return inclusiveEnd > 0 ? inclusiveEnd + 1 : inclusiveEnd;
+    }
+
+    /**
      * Returns the character index which denotes where the code sections represented by this token starts in the line.
      * @return the character index in the line.
      * @deprecated see {@link Token#startColumn}

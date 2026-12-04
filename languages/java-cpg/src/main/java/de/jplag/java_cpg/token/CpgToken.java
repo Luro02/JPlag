@@ -86,6 +86,16 @@ public final class CpgToken extends Token {
         this.assignIdentity(identity);
     }
 
+    /**
+     * Returns the stored end column, which for CPG tokens, like the CPG regions they come from, already lies after the
+     * final character.
+     * @return the one-based column after the final character, or a negative value if the end column is unknown
+     */
+    @Override
+    public int getExclusiveEndColumn() {
+        return getEndColumn();
+    }
+
     @Override
     public String toString() {
         return Objects.isNull(name) ? super.toString() : "%s(%s)".formatted(this.getType(), this.name);
@@ -109,7 +119,7 @@ public final class CpgToken extends Token {
 
     private static int calculateLength(Region region) {
         if (region.getEndLine() == region.startLine) {
-            // CPG regions use exclusive end columns, just like JPlag tokens.
+            // CPG regions use exclusive end columns.
             return region.getEndColumn() - region.startColumn;
         }
 

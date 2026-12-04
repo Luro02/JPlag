@@ -380,11 +380,10 @@ public class ScalaParser {
     private void addToken(ScalaTokenType tokenType, Tree node, boolean fromEnd) {
         if (!node.pos().text().isEmpty()) {
             if (fromEnd) {
-                tokens.add(new Token(tokenType, currentFile, node.pos().endLine() + 1, node.pos().endColumn() + 1, node.pos().endLine() + 1,
-                        node.pos().endColumn() + 1, 0));
+                addToken(tokenType, node.pos().endLine() + 1, node.pos().endColumn() + 1, node.pos().endLine() + 1, node.pos().endColumn() + 1, 0);
             } else {
-                tokens.add(new Token(tokenType, currentFile, node.pos().startLine() + 1, node.pos().startColumn() + 1, node.pos().endLine() + 1,
-                        node.pos().endColumn() + 1, node.pos().text().length()));
+                addToken(tokenType, node.pos().startLine() + 1, node.pos().startColumn() + 1, node.pos().endLine() + 1, node.pos().endColumn() + 1,
+                        node.pos().text().length());
             }
         }
     }
@@ -395,8 +394,18 @@ public class ScalaParser {
      * @param tokenPosition the position data of the token
      */
     private void addToken(ScalaTokenType tokenType, Position.Range tokenPosition) {
-        tokens.add(new Token(tokenType, currentFile, tokenPosition.startLine() + 1, tokenPosition.startColumn() + 1, tokenPosition.endLine() + 1,
-                tokenPosition.endColumn() + 1, tokenPosition.text().length()));
+        addToken(tokenType, tokenPosition.startLine() + 1, tokenPosition.startColumn() + 1, tokenPosition.endLine() + 1,
+                tokenPosition.endColumn() + 1, tokenPosition.text().length());
+    }
+
+    private void addToken(ScalaTokenType tokenType, int startLine, int startColumn, int endLine, int endColumn, int length) {
+        // Scalameta positions end after the final character, so the end column is already exclusive.
+        tokens.add(new Token(tokenType, currentFile, startLine, startColumn, endLine, endColumn, length) {
+            @Override
+            public int getExclusiveEndColumn() {
+                return getEndColumn();
+            }
+        });
     }
 
     /**

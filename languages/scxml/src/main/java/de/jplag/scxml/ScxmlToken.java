@@ -27,6 +27,16 @@ public class ScxmlToken extends Token {
     }
 
     /**
+     * Returns the stored end column, which for SCXML tokens, computed as column plus length, already lies after the final
+     * character.
+     * @return the one-based column after the final character, or a negative value if the end column is unknown
+     */
+    @Override
+    public int getExclusiveEndColumn() {
+        return getEndColumn();
+    }
+
+    /**
      * @return the StatechartElement corresponding to the token
      */
     public StatechartElement getStatechartElement() {

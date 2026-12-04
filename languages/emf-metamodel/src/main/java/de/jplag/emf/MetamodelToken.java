@@ -39,6 +39,16 @@ public class MetamodelToken extends Token {
     }
 
     /**
+     * Returns the stored end column, which for tokens built from a trace as column plus length already lies after the final
+     * character.
+     * @return the one-based column after the final character, or a negative value if the end column is unknown
+     */
+    @Override
+    public int getExclusiveEndColumn() {
+        return getEndColumn();
+    }
+
+    /**
      * @return the corresponding EObject of the token.
      */
     public EObject getEObject() {

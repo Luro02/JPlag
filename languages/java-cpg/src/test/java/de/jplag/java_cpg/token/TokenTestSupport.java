@@ -56,7 +56,7 @@ final class TokenTestSupport {
     static String sourceOf(Token token) {
         try {
             List<String> lines = Files.readAllLines(token.getFile()).subList(token.getStartLine() - 1, token.getEndLine());
-            lines.set(lines.size() - 1, lines.getLast().substring(0, token.getEndColumn() - 1));
+            lines.set(lines.size() - 1, lines.getLast().substring(0, token.getExclusiveEndColumn() - 1));
             lines.set(0, lines.getFirst().substring(token.getStartColumn() - 1));
             return String.join("\n", lines);
         } catch (IOException exception) {

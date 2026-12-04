@@ -10,16 +10,12 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,23 +25,21 @@ import de.jplag.JPlag;
 import de.jplag.JPlagComparison;
 import de.jplag.JPlagResult;
 import de.jplag.Language;
-import de.jplag.SharedTokenType;
 import de.jplag.Submission;
 import de.jplag.Token;
 import de.jplag.Version;
 import de.jplag.analysis.NormalizationSnapshot;
-import de.jplag.analysis.SourceRegion;
+import de.jplag.analysis.NormalizationSnapshot.TokenData;
 import de.jplag.exceptions.FileException;
 import de.jplag.options.JPlagOptions;
 import de.jplag.reporting.jsonfactory.BaseCodeReportWriter;
 import de.jplag.reporting.jsonfactory.ComparisonReportWriter;
+import de.jplag.reporting.jsonfactory.ReportTokenSerializer;
 import de.jplag.reporting.reportobject.mapper.ClusteringResultMapper;
 import de.jplag.reporting.reportobject.mapper.MetricMapper;
 import de.jplag.reporting.reportobject.model.Cluster;
 import de.jplag.reporting.reportobject.model.FailedSubmission;
 import de.jplag.reporting.reportobject.model.ReportInformation;
-import de.jplag.reporting.reportobject.model.ReportToken;
-import de.jplag.reporting.reportobject.model.ReportToken.Region;
 import de.jplag.reporting.reportobject.model.RunInformation;
 import de.jplag.reporting.reportobject.model.SubmissionFile;
 import de.jplag.reporting.reportobject.model.SubmissionFileIndex;
@@ -144,16 +138,17 @@ public class ReportObjectFactory {
         for (Submission submission : submissions) {
             String id = submissionToIdFunction.apply(submission);
             Map<Path, String> files = copySubmissionFiles(submission, language);
-            writeTokenStream(submission, id, files);
+            Map<String, Integer> keys = new HashMap<>();
+            var tokens = TokenData.capture(submission.getTokenList(), Map.of());
+            var comparisonWriter = ReportTokenSerializer.writer(files, keys, true);
+            resultWriter.writeStringEntry(comparisonWriter.writeValueAsString(tokens), RelativePath.of("tokens", id + ".json"));
 
             Path root = submission.getRoot().toAbsolutePath().normalize();
             var analyzed = analysis == null ? null : analysis.submissions().get(root);
             if (analyzed != null) {
                 RelativePath path = RelativePath.of("normalization", id + ".json");
-                Map<String, List<ReportToken>> streams = new LinkedHashMap<>();
-                analyzed.streams().forEach((config, tokens) -> streams.put(config, tokens.stream().map(token -> new ReportToken(null, token.type(),
-                        Region.from(token.region(), files), token.fileEnd(), token.correspondenceKey(), token.transformations())).toList()));
-                resultWriter.addJsonEntry(Map.of("streams", streams), path);
+                var analysisWriter = ReportTokenSerializer.writer(files, keys, false);
+                resultWriter.writeStringEntry(analysisWriter.writeValueAsString(analyzed), path);
                 analysisEntries.put(id, path.toString());
             }
         }
@@ -179,23 +174,6 @@ public class ReportObjectFactory {
             }
         }
         return files;
-    }
-
-    private void writeTokenStream(Submission submission, String id, Map<Path, String> files) {
-        List<Token> tokens = submission.getTokenList();
-        Set<String> identities = new HashSet<>();
-        var data = IntStream.range(0, tokens.size()).mapToObj(index -> {
-            Token token = tokens.get(index);
-            String identity = Objects.requireNonNull(token.identity(), "Missing token identity");
-            if (!identities.add(identity)) {
-                throw new IllegalStateException("Duplicate token identity at position " + index + " in " + submission.getName());
-            }
-            boolean fileEnd = token.getType() == SharedTokenType.FILE_END;
-            var source = fileEnd ? null : SourceRegion.from(token).orElse(null);
-            String type = token.getType() instanceof Enum<?> value ? value.name() : token.getType().getDescription();
-            return new ReportToken(index, type, Region.from(source, files), fileEnd, index, null);
-        }).toList();
-        resultWriter.addJsonEntry(data, RelativePath.of("tokens", id + ".json"));
     }
 
     private record NormalizationMetadata(List<NormalizationSnapshot.Configuration> configurations, String baselineConfigurationId,

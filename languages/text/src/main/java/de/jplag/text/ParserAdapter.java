@@ -112,7 +112,13 @@ public class ParserAdapter {
         int endColumn = label.endPosition() - currentLineBreakIndex;
         int length = label.endPosition() - label.beginPosition();
         // As a token can not stretch multiple lines, the startLine is equal to the end line
-        tokens.add(new Token(new TextTokenType(text), currentFile, currentLine, startColumn, currentLine, endColumn, length));
+        // The end position lies after the final character, so the end column is already exclusive.
+        tokens.add(new Token(new TextTokenType(text), currentFile, currentLine, startColumn, currentLine, endColumn, length) {
+            @Override
+            public int getExclusiveEndColumn() {
+                return getEndColumn();
+            }
+        });
     }
 
     private String readFile(Path file) throws ParsingException {

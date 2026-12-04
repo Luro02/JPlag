@@ -34,7 +34,7 @@ public record SourceRegion(Path file, int startLine, int startColumn, int endLin
         int startLine = token.getStartLine();
         int startColumn = token.getStartColumn();
         int endLine = token.getEndLine();
-        int endColumn = token.getEndColumn();
+        int endColumn = token.getExclusiveEndColumn();
 
         if (token.getFile() == null || isInvalid(startLine, startColumn, endLine, endColumn)) {
             return Optional.empty();
