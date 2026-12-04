@@ -74,7 +74,7 @@ public final class NormalizationReportWriter {
     private record Stream(String configurationId, List<TokenData> tokens) {
     }
 
-    private record TokenData(int index, String type, Region region, List<String> transformations, boolean fileEnd, Integer correspondenceKey) {
+    private record TokenData(int index, String type, Region region, List<String> transformations, boolean fileEnd, int correspondenceKey) {
     }
 
     private record Region(String file, int startLine, int startColumn, int endLine, int endColumn) {
