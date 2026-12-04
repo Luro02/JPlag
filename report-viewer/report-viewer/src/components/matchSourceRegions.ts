@@ -78,10 +78,26 @@ function addTileRegions(
   }
 
   for (const [file, lines] of filesByLine) {
-    for (const [line, parts] of lines) {
-      if (!parts.some(({ owner }) => owner)) continue
+    let previousLine = 0
+    let previousEndOwner: TileOwner | undefined
+    for (const [line, parts] of [...lines].sort(([first], [second]) => first - second)) {
+      const highlights = highlightLine(parts)
+      const first = highlights[0]
 
-      for (const { owner, start, end } of highlightLine(parts)) {
+      // These are neighboring lines with token regions. Only bridge the gap
+      // when the same tile reaches both edges, so intervening tokens block it.
+      if (first?.start === 1 && first.owner === previousEndOwner && line > previousLine + 1) {
+        const region: NormalizationRegion = {
+          file,
+          startLine: previousLine + 1,
+          endLine: line - 1,
+          startColumn: 1,
+          endColumn: Infinity
+        }
+        add(files, new MatchInSingleFile(first.owner.match, side, region))
+      }
+
+      for (const { owner, start, end } of highlights) {
         const region: NormalizationRegion = {
           file,
           startLine: line,
@@ -91,11 +107,17 @@ function addTileRegions(
         }
         add(files, new MatchInSingleFile(owner.match, side, region))
       }
+
+      const last = highlights.at(-1)
+      previousEndOwner = last?.end === Infinity ? last.owner : undefined
+      previousLine = line
     }
   }
 }
 
 function highlightLine(tokens: LineToken[]) {
+  if (!tokens.some(({ owner }) => owner)) return []
+
   // A distinct unpaired token stays clear even if a broader matched token overlaps it.
   tokens.sort((a, b) => (a.owner?.order ?? -1) - (b.owner?.order ?? -1))
   const boundaries = [
