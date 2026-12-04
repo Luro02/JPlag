@@ -16,6 +16,8 @@ export interface Match extends ReportFormatMatch {
 }
 
 export interface ReportFormatMatch {
+  /** Exact matching subsequences, absent in older reports. */
+  tiles?: { startOfFirst: number; startOfSecond: number; length: number }[]
   firstFileName: string
   secondFileName: string
   startInFirst: CodePosition

@@ -155,7 +155,8 @@ public class ComparisonReportWriter {
         CodePosition endInSecond = new CodePosition(endOfSecond.getEndLine(), endOfSecond.getEndColumn() - 1, match.endOfSecond());
 
         return new Match(firstFileName, secondFileName, startInFirst, endInFirst, startInSecond, endInSecond, match.lengthOfFirst(),
-                match.lengthOfSecond(), transformationNames(tokensFirst, firstEffects), transformationNames(tokensSecond, secondEffects));
+                match.lengthOfSecond(), transformationNames(tokensFirst, firstEffects), transformationNames(tokensSecond, secondEffects),
+                match.tiles());
     }
 
     private List<String> transformationNames(List<Token> tokens, Map<String, List<String>> effects) {
