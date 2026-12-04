@@ -47,7 +47,7 @@ it('reveals only the source of an unpaired token between exact tiles', async () 
 
   await assertion.trigger('click')
 
-  expect(panel.emitted('reveal')).toEqual([[[firstTokens[1].region, undefined]]])
+  expect(panel.emitted('reveal')).toStrictEqual([[[firstTokens[1]]]])
 })
 
 it('omits token rows when a match refers to tokens past the end of either stream', () => {

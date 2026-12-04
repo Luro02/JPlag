@@ -146,10 +146,13 @@
       :highlight-language="reportStore().getCliOptions().language"
       :base-code-matches="firstBaseCodeMatches"
       :file-sorting="uiStore().fileSorting"
-      :source-region="sourceRegions[0]"
+      :source-region="displayedRegion(0, sourceTokens[0])"
+      :can-reorder-source="Boolean(sourcePreviews[0])"
+      :reordered-source="displayedSources[0]?.files"
       :bounded="Boolean(tokenRows)"
       :has-normalization-analysis="hasNormalizationAnalysis(comparison.firstSubmissionId)"
       class="col-start-1 row-start-2 flex flex-col overflow-hidden"
+      @toggle-source-order="toggleSourceOrder(0)"
       @match-selected="(match) => showMatch(match, 'first')"
       @files-moved="filesMoved()"
       @open-normalization="
@@ -167,11 +170,14 @@
       :highlight-language="reportStore().getCliOptions().language"
       :base-code-matches="secondBaseCodeMatches"
       :file-sorting="uiStore().fileSorting"
-      :source-region="sourceRegions[1]"
+      :source-region="displayedRegion(1, sourceTokens[1])"
+      :can-reorder-source="Boolean(sourcePreviews[1])"
+      :reordered-source="displayedSources[1]?.files"
       :bounded="Boolean(tokenRows)"
       :has-normalization-analysis="hasNormalizationAnalysis(comparison.secondSubmissionId)"
       class="col-start-1 row-start-3 flex overflow-hidden md:row-start-2 print:col-start-2"
       :class="showTokenPanel ? 'md:col-start-3' : 'md:col-start-2'"
+      @toggle-source-order="toggleSourceOrder(1)"
       @match-selected="(match) => showMatch(match, 'second')"
       @files-moved="filesMoved()"
       @open-normalization="
@@ -190,7 +196,7 @@
         reportStore().getDisplayName(comparison.secondSubmissionId)
       ]"
       class="col-start-1 row-start-4 md:col-start-2 md:row-start-2"
-      @preview="(regions) => (sourceRegions = regions)"
+      @preview="(tokens) => (sourceTokens = tokens)"
       @reveal="revealTokenSources"
       @close="closeTokenPanel"
     />
@@ -229,13 +235,14 @@ import {
   MetricTypes
 } from '@jplag/ui-components/widget'
 import { reportStore } from '@/stores/reportStore'
-import { Match, MetricJsonIdentifier, type NormalizationRegion } from '@jplag/model'
+import { Match, MetricJsonIdentifier, type ComparisonToken } from '@jplag/model'
 import { uiStore } from '@/stores/uiStore'
 import BackButton from '@/components/BackButton.vue'
 import NormalizationInspector from '@/components/NormalizationInspector.vue'
 import MatchTokenPanel from '@/components/MatchTokenPanel.vue'
-import { getMatchTokenRows } from '@/components/matchTokenRows'
+import { getMatchTokenRows, type MatchTokenRow } from '@/components/matchTokenRows'
 import { getMatchSourceRegions } from '@/components/matchSourceRegions'
+import { reorderSource } from '@/components/reorderedSource'
 
 const props = defineProps({
   firstSubmissionId: {
@@ -261,16 +268,29 @@ const firstTokens = computed(() =>
 const secondTokens = computed(() =>
   reportStore().getComparisonTokens(comparison.value.secondSubmissionId)
 )
+const sourcePreviews = computed(() => [
+  reorderSource(comparison.value.filesOfFirstSubmission, firstTokens.value),
+  reorderSource(comparison.value.filesOfSecondSubmission, secondTokens.value)
+])
+const showReordered = ref([false, false])
+const displayedSources = computed(() =>
+  sourcePreviews.value.map((preview, index) => (showReordered.value[index] ? preview : undefined))
+)
 const projectedSourceMatches = computed(() => {
   const matches = comparison.value.allMatches
   if (!matches.some((match) => match.tiles?.length)) return undefined
 
-  const first = firstTokens.value
-  const second = secondTokens.value
-  return first && second ? getMatchSourceRegions(matches, first, second) : undefined
+  const first = displayedSources.value[0]?.tokens ?? firstTokens.value
+  const second = displayedSources.value[1]?.tokens ?? secondTokens.value
+  return first && second
+    ? getMatchSourceRegions(matches, first, second, [
+        displayedSources.value[0]?.repeatedLines,
+        displayedSources.value[1]?.repeatedLines
+      ])
+    : undefined
 })
 const activeMatch = shallowRef<Match>()
-const sourceRegions = ref<[first?: NormalizationRegion, second?: NormalizationRegion]>([])
+const sourceTokens = ref<MatchTokenRow>([])
 const tokenRows = computed(() => {
   const match = activeMatch.value
   if (!match?.tiles?.length) return undefined
@@ -289,9 +309,10 @@ watch(
   () => [props.firstSubmissionId, props.secondSubmissionId],
   () => {
     inspectedSubmissionId.value = null
+    showReordered.value = [false, false]
     inspectorTrigger = undefined
     activeMatch.value = undefined
-    sourceRegions.value = []
+    sourceTokens.value = []
   }
 )
 
@@ -328,19 +349,69 @@ const panel2: Ref<typeof FilesContainer | null> = ref(null)
 const matchList = ref<InstanceType<typeof MatchList>>()
 const tokenPanel = ref<InstanceType<typeof MatchTokenPanel>>()
 
+function displayedRegion(side: number, token?: ComparisonToken) {
+  if (!token) return undefined
+  const source = displayedSources.value[side]
+  return (source ? source.tokens[token.index]?.region : token.region) ?? undefined
+}
+
+function scrollToMatch(side: number, match: Match) {
+  const first = side === 0
+  const panel = first ? panel1.value : panel2.value
+  const file = first ? match.firstFileName : match.secondFileName
+  const start = first ? match.startInFirst.line : match.startInSecond.line
+  const reordered = displayedSources.value[side]
+  if (reordered) {
+    for (const [left, right] of tokenRows.value ?? []) {
+      if (!left || !right) continue
+      const region = displayedRegion(side, first ? left : right)
+      if (region) {
+        panel?.scrollTo(region.file, region.startLine)
+        return
+      }
+    }
+    if (reordered.files.has(file)) return
+  }
+  panel?.scrollTo(file, start)
+}
+
+async function toggleSourceOrder(side: number) {
+  const panel = side === 0 ? panel1.value : panel2.value
+  const selected = sourceTokens.value[side]
+  const candidates = selected
+    ? [selected]
+    : tokenRows.value?.flatMap(([left, right]) =>
+        left && right ? [side === 0 ? left : right] : []
+      )
+  const anchors = candidates?.flatMap((token) => {
+    const region = displayedRegion(side, token)
+    return region ? [{ file: region.file, line: region.startLine, tokenIndex: token.index }] : []
+  })
+  const position = panel?.getSourcePosition(anchors)
+  showReordered.value[side] = !showReordered.value[side]
+  await nextTick()
+
+  if (!position) return
+  const tokens = side === 0 ? firstTokens.value : secondTokens.value
+  const token = position.tokenIndex === undefined ? undefined : tokens?.[position.tokenIndex]
+  const region = displayedRegion(side, token)
+  panel?.restoreSourcePosition(position, region?.startLine)
+}
+
 async function showMatch(match: Match, from?: 'first' | 'second', focusTokens = false) {
-  if (activeMatch.value !== match) sourceRegions.value = []
+  if (activeMatch.value !== match) sourceTokens.value = []
   activeMatch.value = match
   await nextTick()
 
-  if (from !== 'first') panel1.value?.scrollTo(match.firstFileName, match.startInFirst.line)
-  if (from !== 'second') panel2.value?.scrollTo(match.secondFileName, match.startInSecond.line)
+  if (from !== 'first') scrollToMatch(0, match)
+  if (from !== 'second') scrollToMatch(1, match)
   if (focusTokens) tokenPanel.value?.focus()
 }
 
-function revealTokenSources(regions: typeof sourceRegions.value) {
-  sourceRegions.value = regions
-  const [first, second] = regions
+function revealTokenSources(tokens: MatchTokenRow) {
+  sourceTokens.value = tokens
+  const first = displayedRegion(0, tokens[0])
+  const second = displayedRegion(1, tokens[1])
   if (first) panel1.value?.scrollTo(first.file, first.startLine, true)
   if (second) panel2.value?.scrollTo(second.file, second.startLine, true)
 }
@@ -348,7 +419,7 @@ function revealTokenSources(regions: typeof sourceRegions.value) {
 async function closeTokenPanel() {
   const match = activeMatch.value
   activeMatch.value = undefined
-  sourceRegions.value = []
+  sourceTokens.value = []
   await nextTick()
   if (match) matchList.value?.focusMatch(match)
 }
