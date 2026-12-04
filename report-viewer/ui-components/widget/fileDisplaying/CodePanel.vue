@@ -33,7 +33,7 @@
       </ToolTipComponent>
     </div>
 
-    <div class="mx-1 overflow-x-auto print:mx-0! print:overflow-x-hidden">
+    <div ref="sourceScroller" class="mx-1 overflow-x-auto print:mx-0! print:overflow-x-hidden">
       <div class="print:display-initial w-fit min-w-full text-xs!" :class="{ hidden: collapsed }">
         <div
           v-if="file.data.trim() !== ''"
@@ -42,7 +42,6 @@
           <div
             v-for="(_, index) in codeLines"
             :key="index"
-            ref="lineRefs"
             class="col-span-1 col-start-1 row-span-1 text-right"
             :style="{
               gridRowStart: index + 1
@@ -54,9 +53,13 @@
           <CodeLine
             v-for="(line, index) in codeLines"
             :key="index"
+            ref="lineRefs"
             :line="line.line"
             :line-number="index + 1"
             :matches="line.matches"
+            :source-region="regionOnLine(index + 1)"
+            :code-point-columns="highlightLanguage === ParserLanguage.KOTLIN"
+            :java-tab-columns="highlightLanguage === ParserLanguage.JAVA"
             @match-selected="(match: Match) => matchSelected(match)"
           />
         </div>
@@ -75,8 +78,10 @@ import type {
   ComparisonSubmissionFile,
   Language,
   Match,
-  BaseCodeMatch
+  BaseCodeMatch,
+  NormalizationRegion
 } from '@jplag/model'
+import { ParserLanguage } from '@jplag/model'
 import { ref, type PropType, computed, type Ref } from 'vue'
 import { InteractableComponent, ToolTipComponent } from '../../base'
 import { highlight } from './CodeHighlighter'
@@ -107,13 +112,20 @@ const props = defineProps({
   highlightLanguage: {
     type: String as PropType<Language>,
     required: true
-  }
+  },
+  sourceRegion: { type: Object as PropType<NormalizationRegion>, default: undefined }
 })
 
 const emit = defineEmits(['matchSelected'])
 
 const collapsed = ref(false)
-const lineRefs = ref<HTMLElement[]>([])
+const lineRefs = ref<InstanceType<typeof CodeLine>[]>([])
+const sourceScroller = ref<HTMLElement>()
+
+function regionOnLine(line: number) {
+  const region = props.sourceRegion
+  if (region && region.startLine <= line && line <= region.endLine) return region
+}
 
 const codeLines: Ref<{ line: string; matches: MatchInSingleFile[] }[]> = computed(() =>
   highlight(props.file.data, props.highlightLanguage).map((line, index) => {
@@ -141,8 +153,18 @@ function expand() {
   collapsed.value = false
 }
 
-function getLineRect(lineNumber: number): DOMRect {
-  return lineRefs.value[lineNumber - 1].getBoundingClientRect()
+function getSourceRect(lineNumber: number, revealRegion: boolean): DOMRect | undefined {
+  const line = lineRefs.value[lineNumber - 1]
+  const mark = revealRegion ? line?.getSourceMark() : undefined
+  const target = mark?.getBoundingClientRect()
+  const scroller = sourceScroller.value
+  if (target && scroller) {
+    const viewport = scroller.getBoundingClientRect()
+    if (target.left < viewport.left || target.right > viewport.right) {
+      scroller.scrollLeft += target.left - viewport.left - 8
+    }
+  }
+  return target ?? line?.getLineRect()
 }
 
 function isCollapsed(): boolean {
@@ -153,7 +175,8 @@ defineExpose({
   collapse,
   expand,
   isCollapsed,
-  getLineRect
+  getSourceRect,
+  fileName: computed(() => props.file.fileName)
 })
 
 /**
