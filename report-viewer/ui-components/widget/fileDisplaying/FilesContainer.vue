@@ -28,6 +28,18 @@
         >
           <FontAwesomeIcon :icon="faClockRotateLeft" aria-hidden="true" />
         </ButtonComponent>
+        <ToolTipComponent v-if="canReorderSource" compact class="shrink-0 print:hidden">
+          <ButtonComponent
+            as="button"
+            type="button"
+            :aria-label="sourceOrderLabel"
+            :aria-pressed="Boolean(reorderedSource)"
+            @click="$emit('toggleSourceOrder')"
+          >
+            <FontAwesomeIcon :icon="faArrowDownWideShort" aria-hidden="true" />
+          </ButtonComponent>
+          <template #tooltip>{{ sourceOrderLabel }}</template>
+        </ToolTipComponent>
       </div>
       <div
         class="text-gray-high-contrast flex items-center gap-x-1"
@@ -61,17 +73,21 @@
           :key="file.fileName"
           :ref="
             (el) => {
-              codePanels[file.fileName] = el as CodePanelType
+              if (el) codePanels[file.fileName] = el as CodePanelType
+              else delete codePanels[file.fileName]
             }
           "
           :file="file"
-          :matches="
-            sourceMatches ? (sourceMatches.get(file.fileName) ?? []) : matchesPerFile[file.fileName]
-          "
+          :original-lines="reorderedSource?.get(file.fileName)"
+          :matches="displayMatches(file.fileName)"
           :highlight-language="highlightLanguage"
           :source-region="sourceRegion?.file === file.fileName ? sourceRegion : undefined"
           class="mt-1 first:mt-0"
-          :base-code-matches="baseCodeMatches.filter((match) => match.fileName === file.fileName)"
+          :base-code-matches="
+            reorderedSource?.has(file.fileName)
+              ? []
+              : baseCodeMatches.filter((match) => match.fileName === file.fileName)
+          "
           @match-selected="(match: Match) => $emit('matchSelected', match)"
         />
       </VueDraggableNext>
@@ -90,13 +106,25 @@ import {
   MetricJsonIdentifier
 } from '@jplag/model'
 import CodePanel from './CodePanel.vue'
-import { ContainerComponent, ScrollableComponent, ButtonComponent } from '../../base'
+import {
+  ContainerComponent,
+  ScrollableComponent,
+  ButtonComponent,
+  ToolTipComponent
+} from '../../base'
 import { VueDraggableNext } from 'vue-draggable-next'
 import { computed, nextTick, ref, useId, type PropType, type Ref } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faClockRotateLeft, faCompressAlt, faExpandAlt } from '@fortawesome/free-solid-svg-icons'
+import {
+  faArrowDownWideShort,
+  faClockRotateLeft,
+  faCompressAlt,
+  faExpandAlt
+} from '@fortawesome/free-solid-svg-icons'
 import { FileSortingOptions } from './FileSortingOptions'
 import MetricIcon from '../MetricIcon.vue'
+
+const sourceOrderLabel = 'Align with token stream'
 
 const props = defineProps({
   /**
@@ -141,10 +169,15 @@ const props = defineProps({
   },
   sourceRegion: { type: Object as PropType<NormalizationRegion>, default: undefined },
   bounded: { type: Boolean, default: false },
+  canReorderSource: { type: Boolean, default: false },
+  reorderedSource: {
+    type: Map<string, (number | undefined)[]>,
+    default: undefined
+  },
   hasNormalizationAnalysis: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['matchSelected', 'filesMoved', 'openNormalization'])
+const emit = defineEmits(['matchSelected', 'filesMoved', 'openNormalization', 'toggleSourceOrder'])
 const headingId = useId()
 const matchesPerFile = computed(() => {
   const matches: Record<string, MatchInSingleFile[]> = {}
@@ -155,6 +188,14 @@ const matchesPerFile = computed(() => {
   }
   return matches
 })
+
+function displayMatches(file: string): MatchInSingleFile[] {
+  const matches = props.sourceMatches
+    ? (props.sourceMatches.get(file) ?? [])
+    : matchesPerFile.value[file]
+  // Fallback ranges refer to the original file and cannot identify excerpts.
+  return props.reorderedSource?.has(file) ? matches.filter((match) => match.displayRegion) : matches
+}
 
 const sortedFiles: Ref<ComparisonSubmissionFile[]> = ref([])
 // eslint-disable-next-line vue/no-setup-props-reactivity-loss
@@ -248,6 +289,81 @@ async function scrollTo(file: string, line: number, revealRegion = false) {
   }
 }
 
+function sourceScrollBox() {
+  // Narrow panes can be clipped by an ancestor that owns the scroll offset.
+  let element = scrollContainer.value?.getRoot()
+  while (element) {
+    if (
+      element.scrollHeight > element.clientHeight &&
+      /^(auto|scroll|hidden)$/.test(getComputedStyle(element).overflowY)
+    ) {
+      return element
+    }
+    element = element.parentElement ?? undefined
+  }
+  return undefined
+}
+
+type SourcePosition = { file: string; line: number; offset: number; tokenIndex?: number }
+
+function getSourcePosition(
+  tokenLines: { file: string; line: number; tokenIndex: number }[] = []
+): SourcePosition | undefined {
+  const viewport = sourceScrollBox()?.getBoundingClientRect()
+  if (!viewport) return undefined
+
+  let closest: SourcePosition | undefined
+  let distance = Infinity
+  const middle = (viewport.top + viewport.bottom) / 2
+  for (const token of tokenLines) {
+    const panel = codePanels.value[token.file]
+    if (!panel || panel.isCollapsed()) continue
+    const rect = panel.getSourceRect(token.line, false)
+    if (!rect || rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue
+    const candidateDistance = Math.abs((rect.top + rect.bottom) / 2 - middle)
+    if (candidateDistance < distance) {
+      distance = candidateDistance
+      closest = { ...token, offset: rect.top - viewport.top }
+    }
+  }
+  if (closest) return closest
+
+  for (const [file, panel] of Object.entries(codePanels.value)) {
+    const visible = panel.getVisibleSourceLine(viewport)
+    if (!visible) continue
+    if (visible.distance < distance) {
+      distance = visible.distance
+      closest = { file, line: visible.line, offset: visible.top - viewport.top }
+    }
+  }
+  return closest
+}
+
+function restoreSourcePosition(position: SourcePosition, displayedLine?: number) {
+  const panel = codePanels.value[position.file]
+  const scrollBox = sourceScrollBox()
+  if (!panel || !scrollBox) return
+
+  let line = displayedLine ?? position.line
+  const preview = props.reorderedSource?.get(position.file)
+  if (displayedLine === undefined && preview) {
+    let nearest = Infinity
+    for (const [index, original] of preview.entries()) {
+      if (original === undefined) continue
+      const distance = Math.abs(original - position.line)
+      if (distance < nearest) {
+        nearest = distance
+        line = index + 1
+      }
+      if (distance === 0) break
+    }
+  }
+
+  const rect = panel.getSourceRect(line, false)
+  if (rect)
+    scrollBox.scrollTop += rect.top - scrollBox.getBoundingClientRect().top - position.offset
+}
+
 /**
  * Collapses all the code panels.
  */
@@ -277,6 +393,8 @@ const allCollapsed = computed(() => {
 
 defineExpose({
   scrollTo,
+  getSourcePosition,
+  restoreSourcePosition,
   sortFiles
 })
 </script>

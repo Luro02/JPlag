@@ -103,12 +103,10 @@
 
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
-import type { ComparisonToken, Match, NormalizationRegion } from '@jplag/model'
+import type { ComparisonToken, Match } from '@jplag/model'
 import { ContainerComponent } from '@jplag/ui-components/base'
 import { getMatchColor } from '@jplag/ui-components/widget/fileDisplaying/MatchColors'
 import type { MatchTokenRow } from './matchTokenRows'
-
-type SourcePair = [first?: NormalizationRegion, second?: NormalizationRegion]
 
 const props = defineProps<{
   match: Match
@@ -118,8 +116,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
-  preview: [regions: SourcePair]
-  reveal: [regions: SourcePair]
+  preview: [tokens: MatchTokenRow]
+  reveal: [tokens: MatchTokenRow]
 }>()
 
 const headingId = useId()
@@ -139,12 +137,7 @@ const activePair = computed(() => {
   return [pair?.[0], pair?.[1]]
 })
 
-function regionsAt(index: number | undefined): SourcePair {
-  const pair = index === undefined ? undefined : props.rows[index]
-  return [pair?.[0]?.region ?? undefined, pair?.[1]?.region ?? undefined]
-}
-
-watch(active, (index) => emit('preview', regionsAt(index)))
+watch(active, (row) => emit('preview', row === undefined ? [] : (props.rows[row] ?? [])))
 
 function focusToken(row: number, side: number) {
   cursor.value = { row, side }
@@ -154,7 +147,7 @@ function focusToken(row: number, side: number) {
 function select(row: number, side: number) {
   cursor.value = { row, side }
   selected.value = row
-  emit('reveal', regionsAt(row))
+  emit('reveal', props.rows[row])
 }
 
 function navigate(event: KeyboardEvent, row: number, side: number) {
