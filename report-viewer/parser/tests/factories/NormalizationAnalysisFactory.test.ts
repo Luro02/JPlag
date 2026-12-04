@@ -125,4 +125,22 @@ describe('NormalizationAnalysisFactory', () => {
     )
     expect(NormalizationAnalysisFactory.getSubmission('{"streams":[]}')).toEqual({ streams: [] })
   })
+
+  it('uses array positions as indices in streams keyed by configuration', () => {
+    const token = {
+      type: 'CALL',
+      region: null,
+      correspondenceKey: 3,
+      transformations: [],
+      fileEnd: false
+    }
+    const json = JSON.stringify({ streams: { baseline: [], normalized: [token, token] } })
+
+    expect(NormalizationAnalysisFactory.getSubmission(json)).toEqual({
+      streams: [
+        { configurationId: 'baseline', tokens: [] },
+        { configurationId: 'normalized', tokens: [0, 1].map((index) => ({ ...token, index })) }
+      ]
+    })
+  })
 })
