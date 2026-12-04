@@ -98,21 +98,8 @@ public class JPlag {
      * @throws SubmissionException if not enough valid submissions are present
      */
     public static JPlagResult runConfiguration(JPlagOptions options) throws ExitException {
-        checkForConfigurationConsistency(options);
-
-        // Parse and validate submissions.
-        SubmissionSetBuilder builder = new SubmissionSetBuilder(options);
-        SubmissionSet submissionSet = builder.buildSubmissionSet();
-
+        SubmissionSet submissionSet = prepareSubmissions(options);
         LongestCommonSubsequenceSearch comparisonStrategy = new LongestCommonSubsequenceSearch(options);
-
-        if (options.normalize() && options.language().supportsNormalization() && options.language().requiresCoreNormalization()) {
-            submissionSet.normalizeSubmissions();
-        }
-        int submissionCount = submissionSet.numberOfSubmissions();
-        if (submissionCount < 2) {
-            throw new SubmissionException("Not enough valid submissions! (found " + submissionCount + " valid submissions)");
-        }
 
         // Compare valid submissions.
         JPlagResult result = comparisonStrategy.compareSubmissions(submissionSet);
@@ -131,9 +118,28 @@ public class JPlag {
         }
         result.setClusteringResult(ClusteringFactory.getClusterings(result.getAllComparisons(), options.clusteringOptions()));
 
-        logSkippedSubmissions(submissionSet, options);
-
         return result;
+    }
+
+    /**
+     * Parses and validates submissions and applies any core normalization required for comparison.
+     * @param options the configuration for this run
+     * @return the prepared submissions and base code
+     * @throws ExitException if submission preparation fails
+     * @throws SubmissionException if fewer than two valid submissions remain
+     */
+    public static SubmissionSet prepareSubmissions(JPlagOptions options) throws ExitException {
+        checkForConfigurationConsistency(options);
+        SubmissionSet submissions = new SubmissionSetBuilder(options).buildSubmissionSet();
+        if (options.normalize() && options.language().supportsNormalization() && options.language().requiresCoreNormalization()) {
+            submissions.normalizeSubmissions();
+        }
+        int count = submissions.numberOfSubmissions();
+        if (count < 2) {
+            throw new SubmissionException("Not enough valid submissions! (found " + count + " valid submissions)");
+        }
+        logSkippedSubmissions(submissions, options);
+        return submissions;
     }
 
     private static void logSkippedSubmissions(SubmissionSet submissionSet, JPlagOptions options) {
