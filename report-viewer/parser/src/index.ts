@@ -1,6 +1,7 @@
 export * from './factories/BaseCodeReportFactory'
 export * from './factories/ClusterFactory'
 export * from './factories/ComparisonFactory'
+export * from './factories/ComparisonTokenFactory'
 export * from './factories/DistributionFactory'
 export * from './factories/NormalizationAnalysisFactory'
 export * from './factories/OptionsFactory'
