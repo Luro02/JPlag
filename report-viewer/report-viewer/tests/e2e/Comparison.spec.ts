@@ -205,6 +205,50 @@ test('A source highlight fills gaps between paired tokens and stops at an unpair
   await expect(strip).toBeVisible()
 })
 
+test('A source highlight bridges lines within a tile and stops between tiles', async ({ page }) => {
+  const archive = await JSZip.loadAsync(
+    await readFile(new URL('./assets/folderSingleRoot-report.jplag', import.meta.url))
+  )
+  const comparisonPath = 'comparisons/0-1.json'
+  const report: { matches: ReportFormatMatch[] } = JSON.parse(
+    await archive.file(comparisonPath)!.async('string')
+  )
+  const match = report.matches[0]
+  match.tiles = [
+    { startOfFirst: 0, startOfSecond: 0, length: 2 },
+    { startOfFirst: 3, startOfSecond: 3, length: match.lengthOfFirst - 3 }
+  ]
+  archive.file(comparisonPath, JSON.stringify(report))
+
+  // Move the unpaired import before both tiles in source order. The other
+  // imports keep their order and the gap between the tiles has no token region.
+  const sourcePath = 'files/0/CliOptions.java'
+  const lines = (await archive.file(sourcePath)!.async('string')).split(/\r?\n/)
+  const tokenPath = 'tokens/0.json'
+  const tokens: ComparisonToken[] = JSON.parse(await archive.file(tokenPath)!.async('string'))
+  const unpairedImport = lines[4]
+  lines[4] = '// Between tiles'
+  lines[1] = '// Within a tile'
+  lines.unshift(unpairedImport)
+  for (const token of tokens) {
+    if (!token.region) continue
+    token.region.startLine++
+    token.region.endLine++
+  }
+  tokens[2].region!.startLine = tokens[2].region!.endLine = 1
+  archive.file(sourcePath, lines.join('\n'))
+  archive.file(tokenPath, JSON.stringify(tokens))
+
+  await openComparisonArchive(page, archive)
+
+  const pane = page.getByRole('region', { name: 'Files of 0:' })
+  const strip = page.getByRole('region', { name: 'Match tokens' })
+  await pane.getByText('// Between tiles', { exact: true }).click()
+  await expect(strip).toBeHidden()
+  await pane.getByText('// Within a tile', { exact: true }).click()
+  await expect(strip).toBeVisible()
+})
+
 test('A source click selects the match whose reordered token is on that line', async ({ page }) => {
   const archive = await JSZip.loadAsync(
     await readFile(new URL('./assets/folderSingleRoot-report.jplag', import.meta.url))
