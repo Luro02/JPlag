@@ -142,9 +142,8 @@ public class ReportObjectFactory {
             if (analyzed != null) {
                 Path path = Path.of("normalization", id + ".json");
                 Map<String, List<ReportToken>> streams = new LinkedHashMap<>();
-                analyzed.streams().forEach(
-                        stream -> streams.put(stream.configurationId(), stream.tokens().stream().map(token -> new ReportToken(null, token.type(),
-                                Region.from(token.region(), files), token.fileEnd(), token.correspondenceKey(), token.transformations())).toList()));
+                analyzed.streams().forEach((config, tokens) -> streams.put(config, tokens.stream().map(token -> new ReportToken(null, token.type(),
+                        Region.from(token.region(), files), token.fileEnd(), token.correspondenceKey(), token.transformations())).toList()));
                 resultWriter.addJsonEntry(Map.of("streams", streams), path);
                 analysisEntries.put(id, FilePathUtil.pathAsZipPath(path));
             }

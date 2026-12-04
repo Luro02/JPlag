@@ -32,8 +32,8 @@ class NormalizationSnapshotTest {
     void sameSpanOccurrencesStayDistinctAcrossReorderingAndChangesToRegionAndType() {
         var streams = streams(List.of(token(DECLARATION, "first"), token(DECLARATION, "second")),
                 List.of(token(DECLARATION, "second"), token(CALL_TYPE, CALL, "first")));
-        var original = streams.getFirst().tokens();
-        var changed = streams.getLast().tokens();
+        var original = streams.getFirst();
+        var changed = streams.getLast();
 
         assertNotNull(original.getFirst().correspondenceKey());
         assertNotNull(original.get(1).correspondenceKey());
@@ -55,8 +55,8 @@ class NormalizationSnapshotTest {
     void identityKeysAreRetainedWithoutUsableSourceRegions() {
         var unlocated = new Token(DECLARATION_TYPE, SOURCE.toFile(), Token.NO_VALUE, Token.NO_VALUE, Token.NO_VALUE, Token.NO_VALUE, Token.NO_VALUE);
         var streams = streams(List.of(withIdentity(unlocated, "node")), List.of(token(DECLARATION, "node")));
-        var unavailable = streams.getFirst().tokens().getFirst();
-        var located = streams.getLast().tokens().getFirst();
+        var unavailable = streams.getFirst().getFirst();
+        var located = streams.getLast().getFirst();
 
         assertNull(unavailable.region());
         assertNotNull(unavailable.correspondenceKey());
@@ -67,20 +67,20 @@ class NormalizationSnapshotTest {
     void fileEndsKeepCorrespondenceAcrossStreams() {
         var marker = withIdentity(Token.fileEnd(SOURCE.toFile()), "file-end");
         var result = streams(List.of(marker), List.of(withIdentity(Token.fileEnd(SOURCE.toFile()), "file-end")));
-        var fileEnd = result.getFirst().tokens().getFirst();
+        var fileEnd = result.getFirst().getFirst();
 
         assertTrue(fileEnd.fileEnd());
         assertNull(fileEnd.region());
-        assertEquals(fileEnd.correspondenceKey(), result.getLast().tokens().getFirst().correspondenceKey());
+        assertEquals(fileEnd.correspondenceKey(), result.getLast().getFirst().correspondenceKey());
     }
 
     @Test
     void tokensAbsentFromTheBaselineStillMatchAcrossLaterRuns() {
         var streams = streams(List.of(token(DECLARATION, "baseline")), List.of(token(CALL, "added")),
                 List.of(token(BLOCK, "added"), token(DECLARATION, "baseline")));
-        var baseline = streams.getFirst().tokens().getFirst();
-        var added = streams.get(1).tokens().getFirst();
-        var last = streams.getLast().tokens();
+        var baseline = streams.getFirst().getFirst();
+        var added = streams.get(1).getFirst();
+        var last = streams.getLast();
 
         assertNotNull(added.correspondenceKey());
         assertEquals(added.correspondenceKey(), last.getFirst().correspondenceKey());
@@ -89,13 +89,14 @@ class NormalizationSnapshotTest {
     }
 
     @SafeVarargs
-    private static List<NormalizationSnapshot.Stream> streams(List<Token>... tokenStreams) {
+    private static List<List<NormalizationSnapshot.TokenData>> streams(List<Token>... tokenStreams) {
         var root = SOURCE.getParent();
-        List<ConfigurationResult> runs = new ArrayList<>();
+        List<NormalizationSnapshot.CapturedRun> runs = new ArrayList<>();
         for (List<Token> tokens : tokenStreams) {
-            runs.add(run(submission("submission", root, tokens)));
+            runs.add(run(runs.size(), submission("submission", root, tokens)));
         }
-        return snapshot(runs.toArray(ConfigurationResult[]::new)).submissions().get(root.toAbsolutePath().normalize()).streams();
+        var submission = snapshot(runs.toArray(NormalizationSnapshot.CapturedRun[]::new)).submissions().get(root.toAbsolutePath().normalize());
+        return List.copyOf(submission.streams().sequencedValues());
     }
 
     private static Token token(SourceRegion region, String identity) {

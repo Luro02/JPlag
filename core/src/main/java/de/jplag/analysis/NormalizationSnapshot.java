@@ -10,12 +10,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.IntStream;
+import java.util.SequencedMap;
 
-import de.jplag.Normalization;
 import de.jplag.SharedTokenType;
+import de.jplag.SubmissionSet;
 import de.jplag.Token;
-import de.jplag.analysis.ConfigurationResult.CapturedStream;
 
 /**
  * An immutable, self-contained snapshot of a normalization analysis run.
@@ -33,61 +32,70 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
     }
 
     /**
-     * Builds a detached snapshot from a completed normalization analysis.
-     * @param analysis the completed analysis result (must contain at least the baseline run)
-     * @return an immutable snapshot of all runs and submissions
+     * Captures a prepared configuration while its submissions still hold the streams for that run.
+     * @param configuration metadata describing the run
+     * @param submissions prepared submissions for this configuration
+     * @return the token streams and attributed transformation names for the configuration
      */
-    public static NormalizationSnapshot from(NormalizationAnalysis.Result analysis) {
-        List<ConfigurationResult> rawRuns = analysis.runs();
-        List<IndexedRun> runs = IntStream.range(0, rawRuns.size())
-                .mapToObj(index -> IndexedRun.from(index, rawRuns.get(index), analysis.reportingRun())).toList();
-        List<Configuration> configurations = runs.stream().map(IndexedRun::config).toList();
-        String baselineId = configurations.getFirst().id();
-
-        Map<Path, Submission> submissions = new LinkedHashMap<>();
-        rawRuns.stream().flatMap(run -> run.streamsBySubmission().keySet().stream()).distinct()
-                .forEach(root -> submissions.put(root, captureSubmission(root, runs, analysis.reportingRun())));
-        return new NormalizationSnapshot(configurations, baselineId, submissions);
+    public static CapturedRun capture(Configuration configuration, SubmissionSet submissions) {
+        Map<Path, CapturedStream> streams = new LinkedHashMap<>();
+        for (var submission : submissions.getSubmissions()) {
+            Path root = submission.getRoot().toPath().toAbsolutePath().normalize();
+            streams.put(root, new CapturedStream(List.copyOf(submission.getTokenList()), submission.getNormalizationEffects()));
+        }
+        return new CapturedRun(configuration, streams);
     }
 
-    private static Submission captureSubmission(Path root, List<IndexedRun> runs, ConfigurationResult reportingRun) {
-        List<Stream> streams = new ArrayList<>();
-        // One lookup across all configurations also covers tokens absent from the baseline.
+    /**
+     * Combines captured configurations into a reportable snapshot.
+     * @param runs the captured configurations with the baseline first
+     * @param reportingRun the configuration that produced the report's comparisons
+     * @return an immutable snapshot of all runs and submissions
+     */
+    public static NormalizationSnapshot from(List<CapturedRun> runs, CapturedRun reportingRun) {
+        List<Configuration> configurations = runs.stream().map(run -> run.configuration).toList();
+        Map<Path, Submission> submissions = new LinkedHashMap<>();
+        runs.stream().flatMap(run -> run.streams.keySet().stream()).distinct()
+                .forEach(root -> submissions.put(root, captureSubmission(root, runs, reportingRun)));
+        return new NormalizationSnapshot(configurations, configurations.getFirst().id(), submissions);
+    }
+
+    private static Submission captureSubmission(Path root, List<CapturedRun> runs, CapturedRun reportingRun) {
+        SequencedMap<String, List<TokenData>> streams = new LinkedHashMap<>();
         Map<String, Integer> keys = new HashMap<>();
         // The core report assigns keys in reporting-stream order as well.
-        CapturedStream reporting = reportingRun.streamsBySubmission().get(root);
+        CapturedStream reporting = reportingRun.streams.get(root);
         if (reporting != null) {
             for (Token token : reporting.tokens()) {
                 keys.computeIfAbsent(Objects.requireNonNull(token.identity(), "Missing token identity"), _ -> keys.size());
             }
         }
-        for (IndexedRun entry : runs) {
-            CapturedStream stream = entry.run().streamsBySubmission().get(root);
+        for (CapturedRun run : runs) {
+            CapturedStream stream = run.streams.get(root);
             if (stream != null) {
-                streams.add(captureStream(entry.config().id(), stream, keys));
+                streams.put(run.configuration.id(), captureStream(run.configuration.id(), stream, keys));
             }
         }
         return new Submission(streams);
     }
 
-    private static Stream captureStream(String configurationId, CapturedStream stream, Map<String, Integer> keys) {
+    private static List<TokenData> captureStream(String configurationId, CapturedStream stream, Map<String, Integer> keys) {
         Collection<String> identities = new HashSet<>();
-        List<TokenData> captured = new ArrayList<>();
-
+        List<TokenData> captured = new ArrayList<>(stream.tokens().size());
         for (Token token : stream.tokens()) {
+            String identity = Objects.requireNonNull(token.identity(), "Missing token identity");
+            if (!identities.add(identity)) {
+                throw new IllegalStateException(
+                        "Duplicate token identity %s in %s at position %d".formatted(identity, configurationId, captured.size()));
+            }
+            int key = keys.computeIfAbsent(identity, _ -> keys.size());
             boolean fileEnd = token.getType() == SharedTokenType.FILE_END;
             SourceRegion region = fileEnd ? null : SourceRegion.from(token).orElse(null);
-            String key = Objects.requireNonNull(token.identity(), "Missing token identity");
-            if (!identities.add(key)) {
-                throw new IllegalStateException("Duplicate token identity %s in %s at position %d".formatted(key, configurationId, captured.size()));
-            }
-            int correspondenceKey = keys.computeIfAbsent(key, _ -> keys.size());
-
-            String type = token.getType() instanceof Enum<?> enumType ? enumType.name() : token.getType().getDescription();
-            List<String> transformations = stream.transformations().getOrDefault(key, List.of());
-            captured.add(new TokenData(type, region, transformations, fileEnd, correspondenceKey));
+            String type = token.getType() instanceof Enum<?> value ? value.name() : token.getType().getDescription();
+            var transformations = stream.transformations().getOrDefault(identity, List.of());
+            captured.add(new TokenData(type, region, transformations, fileEnd, key));
         }
-        return new Stream(configurationId, captured);
+        return captured;
     }
 
     /**
@@ -103,42 +111,31 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
         }
     }
 
-    private record IndexedRun(Configuration config, ConfigurationResult run) {
-        private static IndexedRun from(int index, ConfigurationResult run, ConfigurationResult reportingRun) {
-            String name = "Configuration " + index;
-            if (index == 0) {
-                name = "Baseline";
-            } else if (run == reportingRun) {
-                name = "Fully normalized";
-            }
+    /** A configuration's captured streams, before correspondence keys have been assigned across runs. */
+    public static final class CapturedRun {
+        private final Configuration configuration;
+        private final Map<Path, CapturedStream> streams;
 
-            List<String> normalizationNames = run.normalizations().stream().map(Normalization::name).toList();
-            var config = new Configuration("configuration-" + index, name, normalizationNames, run.result().getOptions().normalize());
-
-            return new IndexedRun(config, run);
+        private CapturedRun(Configuration configuration, Map<Path, CapturedStream> streams) {
+            this.configuration = configuration;
+            this.streams = Collections.unmodifiableMap(streams);
         }
+    }
+
+    private record CapturedStream(List<Token> tokens, Map<String, List<String>> transformations) {
     }
 
     /**
      * Captured token streams for a single submission. Tokens with the same non-null correspondence key belong together
      * across configurations, even when their type, position, or source region differs. Keys have no meaning outside this
      * submission's snapshot.
-     * @param streams token streams for each configuration that processed this submission
+     * @param streams ordered token streams keyed by the configurations that processed this submission
      */
-    public record Submission(List<Stream> streams) {
+    public record Submission(SequencedMap<String, List<TokenData>> streams) {
         public Submission {
-            streams = List.copyOf(streams);
-        }
-    }
-
-    /**
-     * Captured token sequence for one submission under one configuration.
-     * @param configurationId ID of the configuration that produced this stream
-     * @param tokens captured tokens in stream index order, including trailing {@code FILE_END} markers
-     */
-    public record Stream(String configurationId, List<TokenData> tokens) {
-        public Stream {
-            tokens = List.copyOf(tokens);
+            var copy = new LinkedHashMap<>(streams);
+            copy.replaceAll((_, tokens) -> List.copyOf(tokens));
+            streams = Collections.unmodifiableSequencedMap(copy);
         }
     }
 
