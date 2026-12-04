@@ -20,8 +20,8 @@ import de.jplag.options.JPlagOptions;
  * Based on configurable parameters MinimumNeighborLength and MaximumGapSize, it alters prior results from pairwise
  * submission comparisons and merges all neighboring matches that fit the specified thresholds. Submissions are referred
  * to as left and right and neighboring matches as upper and lower. When neighboring matches get merged they become one
- * and the tokens separating them get removed from the submission clone. MinimumNeighborLength describes how short a
- * match can be and MaximumGapSize describes how many tokens can be between two neighboring matches. Both are set in
+ * and include the tokens separating them in the merged range. MinimumNeighborLength describes how short a match can be
+ * and MaximumGapSize describes how many tokens can be between two neighboring matches. Both are set in
  * {@link JPlagOptions} as {@link MergingOptions} and default to (2,6).
  */
 public class MatchMerging {
@@ -54,8 +54,8 @@ public class MatchMerging {
     }
 
     private JPlagComparison mergeMatchesOf(JPlagComparison comparison, ProgressBar progressBar) {
-        Submission leftSubmission = comparison.firstSubmission().copy();
-        Submission rightSubmission = comparison.secondSubmission().copy();
+        Submission leftSubmission = comparison.firstSubmission();
+        Submission rightSubmission = comparison.secondSubmission();
         List<Match> globalMatches = new ArrayList<>(comparison.matches());
         globalMatches.addAll(comparison.ignoredMatches());
 
@@ -171,11 +171,9 @@ public class MatchMerging {
             return false;
         }
 
-        List<Token> tokenLeft = new ArrayList<>(leftSubmission.getTokenList());
-        List<Token> tokenRight = new ArrayList<>(rightSubmission.getTokenList());
-
-        tokenLeft = tokenLeft.subList(upperMatch.endOfFirst() + 1, upperMatch.endOfFirst() + tokensBetweenLeft + 1);
-        tokenRight = tokenRight.subList(upperMatch.endOfSecond() + 1, upperMatch.endOfSecond() + tokensBetweenRight + 1);
+        List<Token> tokenLeft = leftSubmission.getTokenList().subList(upperMatch.endOfFirst() + 1, upperMatch.endOfFirst() + tokensBetweenLeft + 1);
+        List<Token> tokenRight = rightSubmission.getTokenList().subList(upperMatch.endOfSecond() + 1,
+                upperMatch.endOfSecond() + tokensBetweenRight + 1);
 
         return containsFileEndToken(tokenLeft) || containsFileEndToken(tokenRight);
     }
