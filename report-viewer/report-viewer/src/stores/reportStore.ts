@@ -14,6 +14,7 @@ import {
   BaseCodeReportFactory,
   ClusterFactory,
   ComparisonFactory,
+  ComparisonTokenFactory,
   DistributionFactory,
   NormalizationAnalysisFactory,
   OptionsFactory,
@@ -46,6 +47,9 @@ export const reportStore = defineStore('reportStore', () => {
     fileName: string
   ): boolean {
     files.value.delete('normalizationAnalysis.json')
+    for (const path of files.value.keys()) {
+      if (path.startsWith('tokens/')) files.value.delete(path)
+    }
     _files.forEach((f) => files.value.set(f.fileName, f))
     reportFileName.value = fileName
     // check for version and redirect to old version if neccessary
@@ -141,6 +145,11 @@ export const reportStore = defineStore('reportStore', () => {
   function getNormalizationAnalysis() {
     const file = files.value.get('normalizationAnalysis.json')
     return file ? NormalizationAnalysisFactory.getAnalysis(file.data) : undefined
+  }
+
+  function getComparisonTokens(submissionId: string) {
+    const file = files.value.get(`tokens/${submissionId}.json`)
+    return file ? ComparisonTokenFactory.getTokens(file.data) : undefined
   }
 
   function getNormalizationSubmission(submissionId: string) {
@@ -319,6 +328,7 @@ export const reportStore = defineStore('reportStore', () => {
     getBaseCodeReport,
     getSubmissionIds,
     getNormalizationAnalysis,
+    getComparisonTokens,
     getNormalizationSubmission,
     getSubmissionFiles
   }
