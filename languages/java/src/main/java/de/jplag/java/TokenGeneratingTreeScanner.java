@@ -87,7 +87,13 @@ final class TokenGeneratingTreeScanner extends TreeScanner<Void, Void> {
     public void addToken(TokenType type, Path file, long startLine, long startColumn, long endLine, long endColumn, long length,
             CodeSemantics semantics) {
         parser.add(new Token(type, file, Math.toIntExact(startLine), Math.toIntExact(startColumn), Math.toIntExact(endLine),
-                Math.toIntExact(endColumn), Math.toIntExact(length), semantics));
+                Math.toIntExact(endColumn), Math.toIntExact(length), semantics) {
+            @Override
+            public int getExclusiveEndColumn() {
+                int inclusiveEnd = getEndColumn();
+                return inclusiveEnd > 0 ? inclusiveEnd + 1 : inclusiveEnd;
+            }
+        });
         variableRegistry.updateSemantics(semantics);
     }
 

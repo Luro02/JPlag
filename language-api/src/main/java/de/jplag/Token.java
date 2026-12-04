@@ -146,6 +146,13 @@ public class Token {
     }
 
     /**
+     * @return the one-based column after the final character, or a negative value if unavailable
+     */
+    public int getExclusiveEndColumn() {
+        return getEndColumn();
+    }
+
+    /**
      * Returns the character index which denotes where the code sections represented by this token starts in the line.
      * @return the character index in the line.
      * @deprecated see {@link Token#startColumn}
