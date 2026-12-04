@@ -61,8 +61,14 @@
         <template #default>
           <OptionComponent
             :style="{ background: getMatchColor(0.3, match.colorIndex) }"
+            :class="{
+              'ring-2 ring-blue-600 ring-inset dark:ring-sky-300': match === selectedMatch
+            }"
             :has-tool-tip="true"
-            @click="$emit('matchSelected', match)"
+            as-button
+            :data-match-index="index"
+            :aria-current="match === selectedMatch ? 'true' : undefined"
+            @click="(event) => $emit('matchSelected', match, event.detail === 0)"
           >
             <span class="flex items-center gap-x-1">
               <span
@@ -139,10 +145,11 @@ import { getMatchLength, type Match, type BaseCodeMatch, MetricJsonIdentifier } 
 import OptionComponent from '../optionsSelectors/OptionComponent.vue'
 import { ToolTipComponent, type ToolTipDirection } from '../../base'
 import { getMatchColor } from './MatchColors'
-import { ref, type Ref, computed } from 'vue'
+import { ref, type PropType, type Ref, computed } from 'vue'
 import MetricIcon from '../MetricIcon.vue'
 
 const props = defineProps({
+  selectedMatch: { type: Object as PropType<Match>, default: undefined },
   /**
    * Matches of the comparison.
    * type: Array<Match>
@@ -177,7 +184,14 @@ const props = defineProps({
   }
 })
 
-defineEmits(['matchSelected'])
+defineEmits<{ matchSelected: [match: Match, focusTokens?: boolean] }>()
+
+function focusMatch(match: Match) {
+  const index = props.matches.indexOf(match)
+  scrollableList.value?.querySelector<HTMLElement>(`[data-match-index="${index}"]`)?.focus()
+}
+
+defineExpose({ focusMatch })
 
 function getFileName(fullPath: string) {
   return fullPath.split(/[/\\]/g).pop() || ''

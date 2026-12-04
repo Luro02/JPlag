@@ -3,9 +3,14 @@
 -->
 <template>
   <div
-    class="grid min-h-0 grid-cols-1 grid-rows-[min-content_auto_auto] gap-5 md:grid-cols-2 md:grid-rows-[auto_1fr] md:overflow-hidden"
+    class="grid min-h-0 grid-cols-1 md:overflow-hidden print:grid-cols-2"
+    :class="
+      showTokenPanel
+        ? 'grid-rows-[auto_minmax(5.5rem,1fr)_minmax(5.5rem,1fr)_auto] gap-2 max-md:h-[calc(100dvh-3.5rem)] max-md:flex-none md:grid-cols-[minmax(0,1fr)_clamp(12rem,24vw,20rem)_minmax(0,1fr)] md:grid-rows-[auto_minmax(0,1fr)]'
+        : 'grid-rows-[min-content_auto_auto] gap-5 md:grid-cols-2 md:grid-rows-[auto_1fr]'
+    "
   >
-    <ContainerComponent class="col-start-1 row-start-1 md:col-end-3 md:row-end-2">
+    <ContainerComponent class="col-span-full row-start-1">
       <h2 class="text-2xl">
         Comparison:
         {{ reportStore().getDisplayName(comparison.firstSubmissionId) }}
@@ -31,7 +36,10 @@
           </template>
         </ToolTipComponent>
       </h2>
-      <div class="flex flex-col gap-x-10 gap-y-2 md:flex-row">
+      <div
+        class="flex flex-col gap-x-10 gap-y-2 md:flex-row"
+        :class="{ 'max-md:gap-y-0': showTokenPanel }"
+      >
         <span class="flex items-center gap-x-1">
           <MetricIcon class="h-3" :metric="MetricJsonIdentifier.AVERAGE_SIMILARITY" />
           <TextInformation label="Average Similarity" class="font-bold">{{
@@ -81,6 +89,7 @@
         v-if="inspectableSubmissionIds.length"
         aria-label="Comparison views"
         class="my-2 flex flex-wrap gap-2 border-b pb-2 print:hidden"
+        :class="{ 'max-md:gap-1 max-md:text-xs': showTokenPanel }"
       >
         <button
           type="button"
@@ -103,12 +112,14 @@
       </nav>
       <div v-show="!inspectedSubmission">
         <MatchList
+          ref="matchList"
           :display-name1="reportStore().getDisplayName(comparison.firstSubmissionId)"
           :display-name2="reportStore().getDisplayName(comparison.secondSubmissionId)"
           :matches="comparison.allMatches"
           :basecode-in-first="firstBaseCodeMatches"
           :basecode-in-second="secondBaseCodeMatches"
-          @match-selected="showMatch"
+          :selected-match="showTokenPanel ? activeMatch : undefined"
+          @match-selected="(match, focusTokens) => showMatch(match, undefined, focusTokens)"
         />
         <OptionsSelectorComponent
           ref="sortingOptionSelector"
@@ -132,27 +143,51 @@
     <div ref="styleholder" class="col-span-0 row-span-0"></div>
     <FilesContainer
       v-show="!inspectedSubmission"
+      :key="comparison.firstSubmissionId"
       ref="panel1"
       :files="comparison.filesOfFirstSubmission"
       :matches="comparison.matchesInFirstSubmission"
       :file-owner-display-name="reportStore().getDisplayName(comparison.firstSubmissionId)"
       :highlight-language="reportStore().getCliOptions().language"
       :base-code-matches="firstBaseCodeMatches"
+      :file-sorting="uiStore().fileSorting"
+      :source-region="sourceRegions[0]"
+      :bounded="showTokenPanel"
       class="col-start-1 row-start-2 flex flex-col overflow-hidden"
-      @match-selected="showMatchInSecond"
+      @match-selected="(match) => showMatch(match, 'first')"
       @files-moved="filesMoved()"
     />
     <FilesContainer
       v-show="!inspectedSubmission"
+      :key="comparison.secondSubmissionId"
       ref="panel2"
       :files="comparison.filesOfSecondSubmission"
       :matches="comparison.matchesInSecondSubmissions"
       :file-owner-display-name="reportStore().getDisplayName(comparison.secondSubmissionId)"
       :highlight-language="reportStore().getCliOptions().language"
       :base-code-matches="secondBaseCodeMatches"
-      class="col-start-1 row-start-3 flex overflow-hidden md:col-start-2 md:row-start-2"
-      @match-selected="showMatchInFirst"
+      :file-sorting="uiStore().fileSorting"
+      :source-region="sourceRegions[1]"
+      :bounded="showTokenPanel"
+      class="col-start-1 row-start-3 flex overflow-hidden md:row-start-2 print:col-start-2"
+      :class="showTokenPanel ? 'md:col-start-3' : 'md:col-start-2'"
+      @match-selected="(match) => showMatch(match, 'second')"
       @files-moved="filesMoved()"
+    />
+    <MatchTokenPanel
+      v-if="tokenRows && activeMatch"
+      :key="comparison.allMatches.indexOf(activeMatch)"
+      ref="tokenPanel"
+      :match="activeMatch"
+      :rows="tokenRows"
+      :names="[
+        reportStore().getDisplayName(comparison.firstSubmissionId),
+        reportStore().getDisplayName(comparison.secondSubmissionId)
+      ]"
+      class="col-start-1 row-start-4 md:col-start-2 md:row-start-2"
+      @preview="(regions) => (sourceRegions = regions)"
+      @reveal="revealTokenSources"
+      @close="closeTokenPanel"
     />
   </div>
 </template>
@@ -160,7 +195,16 @@
 <script setup lang="ts">
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faPrint } from '@fortawesome/free-solid-svg-icons'
-import { onMounted, ref, watch, type Ref, computed, onErrorCaptured } from 'vue'
+import {
+  onMounted,
+  ref,
+  shallowRef,
+  watch,
+  type Ref,
+  computed,
+  onErrorCaptured,
+  nextTick
+} from 'vue'
 import hljsLightMode from 'highlight.js/styles/vs.css?raw'
 import hljsDarkMode from 'highlight.js/styles/vs2015.css?raw'
 import { redirectOnError } from '@/router'
@@ -180,9 +224,11 @@ import {
   MetricTypes
 } from '@jplag/ui-components/widget'
 import { reportStore } from '@/stores/reportStore'
-import { Match, MetricJsonIdentifier } from '@jplag/model'
+import { Match, MetricJsonIdentifier, type NormalizationRegion } from '@jplag/model'
 import { uiStore } from '@/stores/uiStore'
 import NormalizationInspector from '@/components/NormalizationInspector.vue'
+import MatchTokenPanel from '@/components/MatchTokenPanel.vue'
+import { getMatchTokenRows } from '@/components/matchTokenRows'
 
 const props = defineProps({
   firstSubmissionId: {
@@ -205,6 +251,23 @@ const inspectableSubmissionIds = computed(() =>
   )
 )
 const inspectedSubmissionId = ref<string | null>(null)
+const firstTokens = computed(() =>
+  reportStore().getComparisonTokens(comparison.value.firstSubmissionId)
+)
+const secondTokens = computed(() =>
+  reportStore().getComparisonTokens(comparison.value.secondSubmissionId)
+)
+const activeMatch = shallowRef<Match>()
+const sourceRegions = ref<[first?: NormalizationRegion, second?: NormalizationRegion]>([])
+const tokenRows = computed(() => {
+  const match = activeMatch.value
+  if (inspectedSubmissionId.value || !match?.tiles?.length) return undefined
+
+  const first = firstTokens.value
+  const second = secondTokens.value
+  return first && second ? getMatchTokenRows(match, first, second) : undefined
+})
+const showTokenPanel = computed(() => tokenRows.value !== undefined)
 const inspectedSubmission = computed(() =>
   inspectedSubmissionId.value
     ? reportStore().getNormalizationSubmission(inspectedSubmissionId.value)
@@ -214,8 +277,14 @@ watch(
   () => [props.firstSubmissionId, props.secondSubmissionId],
   () => {
     inspectedSubmissionId.value = null
+    activeMatch.value = undefined
+    sourceRegions.value = []
   }
 )
+watch(inspectedSubmissionId, () => {
+  activeMatch.value = undefined
+  sourceRegions.value = []
+})
 
 const firstBaseCodeMatches = computed(() =>
   reportStore().getBaseCodeReport(props.firstSubmissionId)
@@ -226,30 +295,32 @@ const secondBaseCodeMatches = computed(() =>
 
 const panel1: Ref<typeof FilesContainer | null> = ref(null)
 const panel2: Ref<typeof FilesContainer | null> = ref(null)
+const matchList = ref<InstanceType<typeof MatchList>>()
+const tokenPanel = ref<InstanceType<typeof MatchTokenPanel>>()
 
-/**
- * Shows a match in the first files container when clicked on a line in the second file container.
- * @param match The match to scroll to
- */
-function showMatchInFirst(match: Match) {
-  panel1.value?.scrollTo(match.firstFileName, match.startInFirst.line)
+async function showMatch(match: Match, from?: 'first' | 'second', focusTokens = false) {
+  if (activeMatch.value !== match) sourceRegions.value = []
+  activeMatch.value = match
+  await nextTick()
+
+  if (from !== 'first') panel1.value?.scrollTo(match.firstFileName, match.startInFirst.line)
+  if (from !== 'second') panel2.value?.scrollTo(match.secondFileName, match.startInSecond.line)
+  if (focusTokens) tokenPanel.value?.focus()
 }
 
-/**
- * Shows a match in the second files container, when clicked on a line in the second file container.
- * @param match The match to scroll to
- */
-function showMatchInSecond(match: Match) {
-  panel2.value?.scrollTo(match.secondFileName, match.startInSecond.line)
+function revealTokenSources(regions: typeof sourceRegions.value) {
+  sourceRegions.value = regions
+  const [first, second] = regions
+  if (first) panel1.value?.scrollTo(first.file, first.startLine, true)
+  if (second) panel2.value?.scrollTo(second.file, second.startLine, true)
 }
 
-/**
- * Shows a match in the first and second files container.
- * @param match The match to show
- */
-function showMatch(match: Match) {
-  showMatchInFirst(match)
-  showMatchInSecond(match)
+async function closeTokenPanel() {
+  const match = activeMatch.value
+  activeMatch.value = undefined
+  sourceRegions.value = []
+  await nextTick()
+  if (match) matchList.value?.focusMatch(match)
 }
 
 const sortingOptions = [

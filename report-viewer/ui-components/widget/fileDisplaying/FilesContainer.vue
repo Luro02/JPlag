@@ -2,31 +2,47 @@
   Container containing CodePanels for all of the files in a submission.
 -->
 <template>
-  <ContainerComponent class="flex flex-col print:px-1!">
-    <div class="mb-2 flex flex-col gap-x-5 gap-y-2 md:mr-2 md:flex-row md:items-center">
-      <h3 class="grow text-left text-lg font-bold">
+  <ContainerComponent role="region" :aria-labelledby="headingId" class="flex flex-col print:px-1!">
+    <div
+      class="mb-2 flex gap-y-2 md:mr-2 md:flex-row md:items-center"
+      :class="
+        bounded ? 'flex-row flex-wrap items-center gap-x-2 max-md:gap-y-1' : 'flex-col gap-x-5'
+      "
+    >
+      <h3
+        :id="headingId"
+        class="grow text-left text-lg font-bold"
+        :class="{ 'max-md:text-sm': bounded }"
+      >
         Files of
         {{ fileOwnerDisplayName }}:
       </h3>
-      <div class="flex items-center gap-x-1 text-gray-600 dark:text-gray-300">
-        <MetricIcon class="h-4" :metric="MetricJsonIdentifier.MAXIMUM_LENGTH" /><span
-          >{{ tokenCount }} total tokens</span
-        >
+      <div
+        class="flex items-center gap-x-1 text-gray-600 dark:text-gray-300"
+        :class="{ 'max-md:text-xs': bounded }"
+      >
+        <MetricIcon class="h-4" :metric="MetricJsonIdentifier.MAXIMUM_LENGTH" />
+        <span>{{ tokenCount }} total tokens</span>
       </div>
       <ButtonComponent v-if="allCollapsed" class="space-x-2 print:hidden" @click="expandAll()"
         ><FontAwesomeIcon :icon="faExpandAlt" />
-        <p>Expand All</p></ButtonComponent
+        <p :class="{ 'max-md:sr-only': bounded }">Expand All</p></ButtonComponent
       >
       <ButtonComponent
         v-else
-        class="w-full space-x-2 md:max-w-fit print:hidden"
+        class="space-x-2 md:max-w-fit print:hidden"
+        :class="{ 'w-full': !bounded }"
         @click="collapseAll()"
         ><FontAwesomeIcon :icon="faCompressAlt" />
-        <p>Collapse All</p></ButtonComponent
+        <p :class="{ 'max-md:sr-only': bounded }">Collapse All</p></ButtonComponent
       >
     </div>
 
-    <ScrollableComponent ref="scrollContainer" class="grow">
+    <ScrollableComponent
+      ref="scrollContainer"
+      class="grow"
+      :class="{ 'min-h-0 max-md:overflow-y-auto! print:overflow-y-visible!': bounded }"
+    >
       <VueDraggableNext @update="emitFileMoving()">
         <CodePanel
           v-for="file in sortedFiles"
@@ -35,6 +51,7 @@
           :file="file"
           :matches="matchesPerFile[file.fileName]"
           :highlight-language="highlightLanguage"
+          :source-region="sourceRegion?.file === file.fileName ? sourceRegion : undefined"
           class="mt-1 first:mt-0"
           :base-code-matches="baseCodeMatches.filter((match) => match.fileName === file.fileName)"
           @match-selected="(match: Match) => $emit('matchSelected', match)"
@@ -51,12 +68,13 @@ import {
   type Language,
   type Match,
   type BaseCodeMatch,
+  type NormalizationRegion,
   MetricJsonIdentifier
 } from '@jplag/model'
 import CodePanel from './CodePanel.vue'
 import { ContainerComponent, ScrollableComponent, ButtonComponent } from '../../base'
 import { VueDraggableNext } from 'vue-draggable-next'
-import { computed, nextTick, ref, type PropType, type Ref } from 'vue'
+import { computed, nextTick, ref, useId, type PropType, type Ref } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faCompressAlt, faExpandAlt } from '@fortawesome/free-solid-svg-icons'
 import { FileSortingOptions } from './FileSortingOptions'
@@ -101,10 +119,13 @@ const props = defineProps({
   fileSorting: {
     type: Number as PropType<FileSortingOptions>,
     default: FileSortingOptions.ALPHABETICAL
-  }
+  },
+  sourceRegion: { type: Object as PropType<NormalizationRegion>, default: undefined },
+  bounded: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['matchSelected', 'filesMoved'])
+const headingId = useId()
 
 const matchesPerFile = computed(() => {
   const matches: Record<string, MatchInSingleFile[]> = {}
@@ -178,7 +199,7 @@ function emitFileMoving() {
   emit('filesMoved')
 }
 
-const codePanels: Ref<(typeof CodePanel)[]> = ref([])
+const codePanels: Ref<InstanceType<typeof CodePanel>[]> = ref([])
 const scrollContainer: Ref<typeof ScrollableComponent | null> = ref(null)
 
 const tokenCount = computed(() => {
@@ -189,21 +210,21 @@ const tokenCount = computed(() => {
  * Scrolls to the given file and line in the container.
  * @param file Name of the file to scroll to.
  * @param line Line to scroll to.
+ * @param revealRegion Bring the highlighted token into view when it is offscreen.
  */
-function scrollTo(file: string, line: number) {
-  const fileIndex = sortedFiles.value.findIndex((f) => f.fileName === file)
-  if (fileIndex !== -1) {
-    codePanels.value[fileIndex].expand()
-    nextTick(() => {
-      if (!scrollContainer.value) {
-        return
-      }
-      const childToScrollTo = codePanels.value[fileIndex].getLineRect(line) as DOMRect
-      const scrollBox = scrollContainer.value.getRoot() as HTMLElement
-      scrollBox.scrollTo({
-        top: childToScrollTo.top + scrollBox.scrollTop - (scrollBox.clientHeight * 2) / 3
-      })
-    })
+async function scrollTo(file: string, line: number, revealRegion = false) {
+  const panel = codePanels.value.find((entry) => entry.fileName === file)
+  if (!panel) return
+
+  panel.expand()
+  await nextTick()
+  const scrollBox = scrollContainer.value?.getRoot()
+  const target = panel.getSourceRect(line, revealRegion)
+  if (!scrollBox || !target) return
+
+  const viewport = scrollBox.getBoundingClientRect()
+  if (!revealRegion || target.top < viewport.top || target.bottom > viewport.bottom) {
+    scrollBox.scrollTop += target.top - viewport.top - scrollBox.clientHeight / 3
   }
 }
 

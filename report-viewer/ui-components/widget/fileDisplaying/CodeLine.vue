@@ -9,7 +9,7 @@
     }"
   >
     <div
-      v-for="(part, index) in textParts"
+      v-for="(part, index) in displayedParts"
       :key="index"
       class="print-exact h-full last:flex-1"
       :style="{
@@ -30,11 +30,14 @@
 </template>
 
 <script setup lang="ts">
-import type { MatchInSingleFile } from '@jplag/model'
+import type { MatchInSingleFile, NormalizationRegion } from '@jplag/model'
 import { getMatchColor } from './MatchColors'
-import { ref } from 'vue'
+import { computed, ref, type PropType } from 'vue'
 
 const props = defineProps({
+  sourceRegion: { type: Object as PropType<NormalizationRegion>, default: undefined },
+  codePointColumns: { type: Boolean, default: false },
+  javaTabColumns: { type: Boolean, default: false },
   lineNumber: {
     type: Number,
     required: true
@@ -130,6 +133,67 @@ function computeTextParts() {
 }
 
 const textParts = computeTextParts()
+const expandTabs = computed(() => props.matches.length > 0 && props.line.includes('\t'))
+const ordinaryParts = computed(() =>
+  expandTabs.value
+    ? textParts.map((part) => ({ ...part, line: part.line.replaceAll('\t', '    ') }))
+    : textParts
+)
+
+const displayedParts = computed(() => {
+  const region = props.sourceRegion
+  if (!region) return ordinaryParts.value
+
+  let start = props.lineNumber === region.startLine ? region.startColumn - 1 : 0
+  let end = props.lineNumber === region.endLine ? region.endColumn - 1 : Infinity
+  if (props.javaTabColumns && props.line.includes('\t')) {
+    const template = document.createElement('template')
+    template.innerHTML = props.line
+    const source = template.content.textContent ?? ''
+    start = javaSourceOffset(source, start)
+    end = javaSourceOffset(source, end)
+  }
+
+  let offset = 0
+  return textParts.map((part) => {
+    const template = document.createElement('template')
+    // The line already contains escaped source and syntax spans. Count text, not markup.
+    template.innerHTML = part.line
+    const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT)
+    const nodes: Text[] = []
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text)
+
+    for (const node of nodes) {
+      const codePoints = props.codePointColumns ? Array.from(node.data) : undefined
+      const length = codePoints?.length ?? node.data.length
+      const from = Math.max(0, start - offset)
+      const to = Math.min(length, end - offset)
+      offset += length
+      if (from >= to) continue
+
+      const slice = (begin: number, end?: number) =>
+        codePoints ? codePoints.slice(begin, end).join('') : node.data.slice(begin, end)
+      const mark = document.createElement('mark')
+      mark.className = 'token-source-highlight'
+      mark.textContent = slice(from, to)
+      node.replaceWith(slice(0, from), mark, slice(to))
+    }
+    // Expand tabs after placing the mark so one source tab still counts as one column.
+    const html = template.innerHTML
+    return { ...part, line: expandTabs.value ? html.replaceAll('\t', '    ') : html }
+  })
+})
+
+function javaSourceOffset(source: string, column: number) {
+  // javac reports tab stops every eight columns. The viewer expands tabs after marking the source.
+  let current = 0
+  let offset = 0
+  while (offset < source.length && current < column) {
+    current += source[offset] === '\t' ? 8 - (current % 8) : 1
+    offset++
+  }
+  return offset
+}
 
 function getNextLinePartTillColumn(endCol: number) {
   let part = ''
@@ -142,11 +206,6 @@ function getNextLinePartTillColumn(endCol: number) {
       }
       part += props.line[lineIndex.value]
       lineIndex.value++
-    } else if (props.line[lineIndex.value] == '\t') {
-      // display tabs properly
-      part += '    '
-      lineIndex.value++
-      colIndex.value += 1
     } else if (props.line[lineIndex.value] == '&') {
       // html escape characters for e.g. <,>,&
       while (props.line[lineIndex.value] != ';') {
@@ -164,9 +223,17 @@ function getNextLinePartTillColumn(endCol: number) {
   }
   return part
 }
+defineExpose({
+  getLineRect: () => lineRef.value?.getBoundingClientRect(),
+  getSourceMark: () => lineRef.value?.querySelector('mark.token-source-highlight')
+})
 </script>
 
 <style scoped>
+:deep(.token-source-highlight) {
+  background: #facc15;
+  color: #111827;
+}
 .code-font {
   font-family: 'JetBrains Mono NL', monospace !important;
 }

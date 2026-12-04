@@ -77,3 +77,41 @@ test('Test comparison table and comparsion view', async ({ page }) => {
 async function isCodeVisible(page: Page, codePart: string) {
   return await page.locator('pre', { hasText: codePart }).first().isVisible()
 }
+
+test('A match opens token inspection with keyboard navigation back to the source', async ({
+  page
+}) => {
+  await uploadFile('folderSingleRoot-report.jplag', page)
+  await page.getByText(/1(?:01|10)/).click()
+  await page.waitForURL(/\/comparison\/.*/)
+
+  const match = page.getByRole('button', { name: /\.java - .*\.java/ }).first()
+  await match.press('Enter')
+  const strip = page.getByRole('region', { name: 'Match tokens' })
+  const pair = strip
+    .getByRole('row')
+    .filter({ has: page.getByRole('button', { name: /exact match/ }) })
+    .first()
+  const firstToken = pair.getByRole('button').first()
+  const pairedToken = pair.getByRole('button').last()
+
+  await expect(firstToken).toBeFocused()
+  const panes = [
+    page.getByRole('region', { name: 'Files of 0:' }),
+    page.getByRole('region', { name: 'Files of 1:' })
+  ]
+  for (const pane of panes) {
+    await pane.getByText('Collapse All', { exact: true }).click()
+  }
+  await firstToken.press('ArrowRight')
+  await expect(pairedToken).toBeFocused()
+  for (const pane of panes) {
+    const mark = pane.locator('mark.token-source-highlight')
+    await expect(mark).toHaveText('package')
+    await expect(mark).toBeInViewport({ ratio: 1 })
+  }
+
+  await pairedToken.press('Escape')
+  await expect(strip).toBeHidden()
+  await expect(match).toBeFocused()
+})
