@@ -1,7 +1,8 @@
 import type {
   NormalizationAnalysis,
-  NormalizationRegion,
-  NormalizationSubmission
+  NormalizationStream,
+  NormalizationSubmission,
+  NormalizationToken
 } from '@jplag/model'
 import slash from 'slash'
 
@@ -28,24 +29,26 @@ export class NormalizationAnalysisFactory {
   }
 
   /**
-   * Parses a submission payload without changing token positions or source coordinates.
+   * Restores token indices from stream order when the archive omits them.
    *
    * @param json the submission JSON string
    */
   public static getSubmission(json: string): NormalizationSubmission {
-    const submission: NormalizationSubmission = JSON.parse(json)
+    type ArchivedToken = Omit<NormalizationToken, 'index'> & { index?: number }
+    const { streams }: { streams: NormalizationStream[] | Record<string, ArchivedToken[]> } =
+      JSON.parse(json)
+    const configurations = Array.isArray(streams)
+      ? streams
+      : Object.entries(streams).map(([configurationId, tokens]) => ({ configurationId, tokens }))
     return {
-      streams: submission.streams.map((stream) => ({
+      streams: configurations.map((stream) => ({
         ...stream,
-        tokens: stream.tokens.map((token) => ({
+        tokens: stream.tokens.map((token, index) => ({
           ...token,
-          region: token.region === null ? null : this.normalizeRegion(token.region)
+          index: token.index ?? index,
+          region: token.region && { ...token.region, file: slash(token.region.file) }
         }))
       }))
     }
-  }
-
-  private static normalizeRegion(region: NormalizationRegion): NormalizationRegion {
-    return { ...region, file: slash(region.file) }
   }
 }
