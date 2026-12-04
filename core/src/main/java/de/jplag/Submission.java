@@ -26,6 +26,7 @@ import org.slf4j.LoggerFactory;
 
 import de.jplag.analysis.delta.DeltaRecorder;
 import de.jplag.analysis.delta.DeltaRecorder.NormalizationHistory;
+import de.jplag.analysis.delta.NormalizationEffects;
 import de.jplag.commentextraction.Comment;
 import de.jplag.commentextraction.CommentExtractor;
 import de.jplag.commentextraction.CommentExtractorSettings;
@@ -50,6 +51,7 @@ public class Submission implements Comparable<Submission> {
     private SubmissionState state; // whether an error occurred during parsing or not
     private List<Token> tokenList; // list of tokens from all files, used for comparison
     private NormalizationHistory normalizationHistory;
+    private AttributedStream attributedStream;
     private JPlagComparison baseCodeComparison; // Comparison of thus submission with the base code
     private Map<File, Integer> fileTokenCount;
     private List<Comment> comments; // list of comments from all files
@@ -214,6 +216,25 @@ public class Submission implements Comparable<Submission> {
     }
 
     /**
+     * Reuses recorded transformation names for the current comparison stream.
+     * @return the ordered names by token identity, or an empty map when no recording applies
+     */
+    public synchronized Map<String, List<String>> getNormalizationEffects() {
+        NormalizationHistory history = getNormalizationHistory().orElse(null);
+        if (history == null) {
+            return Map.of();
+        }
+        List<Token> tokens = tokenList;
+        if (attributedStream == null || attributedStream.history() != history || attributedStream.tokens() != tokens) {
+            attributedStream = new AttributedStream(history, tokens, NormalizationEffects.from(history, tokens));
+        }
+        return attributedStream.effects();
+    }
+
+    private record AttributedStream(NormalizationHistory history, List<Token> tokens, Map<String, List<String>> effects) {
+    }
+
+    /**
      * String representation of the code files contained in this submission, annotated with all tokens.
      * @return the annotated code as string.
      */
@@ -262,6 +283,7 @@ public class Submission implements Comparable<Submission> {
     /* package-private */ boolean parse(boolean debugParser, boolean normalize, int minimalTokens, boolean analyzeComments,
             boolean recordNormalization) throws LanguageException {
         normalizationHistory = null;
+        attributedStream = null;
         if (files == null || files.isEmpty()) {
             logger.error("Nothing to parse for submission \"{}\"", name);
             state = NOTHING_TO_PARSE;

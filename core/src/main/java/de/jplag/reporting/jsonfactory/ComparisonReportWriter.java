@@ -3,7 +3,6 @@ package de.jplag.reporting.jsonfactory;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -14,8 +13,6 @@ import de.jplag.JPlagComparison;
 import de.jplag.JPlagResult;
 import de.jplag.Submission;
 import de.jplag.Token;
-import de.jplag.analysis.delta.DeltaRecorder.NormalizationHistory;
-import de.jplag.analysis.delta.NormalizationEffects;
 import de.jplag.options.SimilarityMetric;
 import de.jplag.reporting.FilePathUtil;
 import de.jplag.reporting.reportobject.model.CodePosition;
@@ -68,14 +65,13 @@ public class ComparisonReportWriter {
     }
 
     private void writeComparisons(List<JPlagComparison> comparisons) {
-        Map<NormalizationHistory, Map<String, List<String>>> effects = new IdentityHashMap<>();
         for (JPlagComparison comparison : comparisons) {
             String firstSubmissionId = submissionToIdFunction.apply(comparison.firstSubmission());
             String secondSubmissionId = submissionToIdFunction.apply(comparison.secondSubmission());
             String fileName = generateComparisonName(firstSubmissionId, secondSubmissionId);
             addToLookUp(firstSubmissionId, secondSubmissionId, fileName);
             var comparisonReport = new ComparisonReport(firstSubmissionId, secondSubmissionId, createSimilarityMap(comparison),
-                    convertMatchesToReportMatches(comparison, effects), comparison.similarityOfFirst(), comparison.similarityOfSecond());
+                    convertMatchesToReportMatches(comparison), comparison.similarityOfFirst(), comparison.similarityOfSecond());
             resultWriter.addJsonEntry(comparisonReport, Path.of(BASEPATH, fileName));
         }
     }
@@ -118,16 +114,10 @@ public class ComparisonReportWriter {
         return concatenate(firstSubmissionId, secondSubmissionId, 0);
     }
 
-    private List<Match> convertMatchesToReportMatches(JPlagComparison comparison, Map<NormalizationHistory, Map<String, List<String>>> effects) {
-        var firstEffects = normalizationEffects(comparison.firstSubmission(), effects);
-        var secondEffects = normalizationEffects(comparison.secondSubmission(), effects);
+    private List<Match> convertMatchesToReportMatches(JPlagComparison comparison) {
+        var firstEffects = comparison.firstSubmission().getNormalizationEffects();
+        var secondEffects = comparison.secondSubmission().getNormalizationEffects();
         return comparison.matches().stream().map(match -> convertMatchToReportMatch(comparison, match, firstEffects, secondEffects)).toList();
-    }
-
-    private Map<String, List<String>> normalizationEffects(Submission submission, Map<NormalizationHistory, Map<String, List<String>>> effects) {
-        return submission.getNormalizationHistory()
-                .map(history -> effects.computeIfAbsent(history, key -> NormalizationEffects.from(key, submission.getTokenList())))
-                .orElseGet(Map::of);
     }
 
     private Match convertMatchToReportMatch(JPlagComparison comparison, de.jplag.Match match, Map<String, List<String>> firstEffects,
