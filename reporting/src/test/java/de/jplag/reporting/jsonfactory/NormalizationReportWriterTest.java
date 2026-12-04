@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -96,10 +97,9 @@ class NormalizationReportWriterTest {
                 assertEquals(Set.of("streams"), fields(payload));
                 assertEquals(2, payload.get("streams").size());
                 for (int index = 0; index < snapshot.configurations().size(); index++) {
-                    JsonNode stream = payload.get("streams").get(index);
-                    assertEquals(snapshot.configurations().get(index).id(), stream.get("configurationId").asText());
-                    assertEquals(2, stream.get("tokens").size());
-                    String sourcePath = stream.get("tokens").get(0).get("region").get("file").asText();
+                    JsonNode stream = payload.get("streams").get(snapshot.configurations().get(index).id());
+                    assertEquals(2, stream.size());
+                    String sourcePath = stream.get(0).get("region").get("file").asText();
                     assertEquals(submissionId + "/nested/Main.java", sourcePath);
                     var sourceEntry = zip.getEntry("files/" + sourcePath);
                     assertNotNull(sourceEntry);
@@ -108,12 +108,12 @@ class NormalizationReportWriterTest {
                                 new String(source.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
                     }
                 }
-                JsonNode baselineKey = payload.get("streams").get(0).get("tokens").get(0).get("correspondenceKey");
+                JsonNode baselineKey = payload.get("streams").get("configuration-0").get(0).get("correspondenceKey");
                 assertTrue(baselineKey.isIntegralNumber());
-                assertEquals(baselineKey, payload.get("streams").get(1).get("tokens").get(0).get("correspondenceKey"));
+                assertEquals(baselineKey, payload.get("streams").get("configuration-1").get(0).get("correspondenceKey"));
                 JsonNode core = MAPPER.readTree(zip.getInputStream(zip.getEntry("tokens/" + submissionId + ".json")));
                 assertEquals(baselineKey, core.get(0).get("correspondenceKey"));
-                assertEquals(payload.get("streams").get(1).get("tokens").get(1).get("correspondenceKey"), core.get(1).get("correspondenceKey"));
+                assertEquals(payload.get("streams").get("configuration-1").get(1).get("correspondenceKey"), core.get(1).get("correspondenceKey"));
             }
         }
     }
@@ -160,23 +160,18 @@ class NormalizationReportWriterTest {
 
         JsonNode data = json(writer, "normalization/first.json");
         assertEquals(Set.of("streams"), fields(data));
-        JsonNode baselineStream = data.get("streams").get(0);
-        JsonNode reportingStream = data.get("streams").get(1);
+        JsonNode baselineStream = data.get("streams").get("configuration-0");
+        JsonNode reportingStream = data.get("streams").get("configuration-1");
         JsonNode coreTokens = json(writer, "tokens/first.json");
         for (int index = 0; index < coreTokens.size(); index++) {
-            assertEquals(reportingStream.get("tokens").get(index).get("correspondenceKey"), coreTokens.get(index).get("correspondenceKey"));
+            assertEquals(reportingStream.get(index).get("correspondenceKey"), coreTokens.get(index).get("correspondenceKey"));
         }
-        assertEquals(Set.of("configurationId", "tokens"), fields(baselineStream));
-        assertEquals(baselineConfiguration.get("id"), baselineStream.get("configurationId"));
-        assertEquals(reportingConfiguration.get("id"), reportingStream.get("configurationId"));
-        JsonNode tokens = baselineStream.get("tokens");
+        JsonNode tokens = baselineStream;
         assertEquals(baselineTokens.size(), tokens.size());
-        assertEquals(7, reportingStream.get("tokens").size());
+        assertEquals(7, reportingStream.size());
         for (JsonNode stream : data.get("streams")) {
-            for (int index = 0; index < stream.get("tokens").size(); index++) {
-                JsonNode token = stream.get("tokens").get(index);
-                assertEquals(index, token.get("index").asInt());
-                assertEquals(Set.of("index", "type", "region", "transformations", "fileEnd", "correspondenceKey"), fields(token));
+            for (JsonNode token : stream) {
+                assertEquals(Set.of("type", "region", "transformations", "fileEnd", "correspondenceKey"), fields(token));
                 if (token.get("fileEnd").asBoolean()) {
                     assertTrue(token.get("region").isNull());
                     assertTrue(token.get("correspondenceKey").isIntegralNumber());
@@ -189,7 +184,7 @@ class NormalizationReportWriterTest {
         assertEquals("FILE_END", tokens.get(1).get("type").asText());
         assertTrue(tokens.get(1).get("fileEnd").asBoolean());
         assertTrue(tokens.get(1).get("region").isNull());
-        assertTrue(reportingStream.get("tokens").get(0).get("transformations").isEmpty());
+        assertTrue(reportingStream.get(0).get("transformations").isEmpty());
         JsonNode region = tokens.get(0).get("region");
         assertEquals(Set.of("file", "startLine", "startColumn", "endLine", "endColumn"), fields(region));
         assertEquals("first/nested/Main.java", region.get("file").asText());
@@ -204,7 +199,7 @@ class NormalizationReportWriterTest {
         assertFalse(data.toString().contains(directory.toString().replace('\\', '/')));
         assertFalse(data.toString().contains("not-archived"));
 
-        JsonNode reportingTokens = reportingStream.get("tokens");
+        JsonNode reportingTokens = reportingStream;
         JsonNode sharedKey = tokens.get(0).get("correspondenceKey");
         assertTrue(sharedKey.isIntegralNumber());
         assertEquals(sharedKey, reportingTokens.get(0).get("correspondenceKey"));
@@ -258,8 +253,8 @@ class NormalizationReportWriterTest {
 
         JsonNode data = json(writer, "normalization/first.json");
 
-        JsonNode baselineToken = data.get("streams").get(0).get("tokens").get(0);
-        JsonNode reportingToken = data.get("streams").get(1).get("tokens").get(0);
+        JsonNode baselineToken = data.get("streams").get("configuration-0").get(0);
+        JsonNode reportingToken = data.get("streams").get("configuration-1").get(0);
         assertTrue(baselineToken.get("region").isNull());
         assertTrue(reportingToken.get("region").isNull());
         assertTrue(baselineToken.get("correspondenceKey").isIntegralNumber());
@@ -297,12 +292,15 @@ class NormalizationReportWriterTest {
 
         var writer = export(reporting);
 
-        JsonNode tokens = json(writer, "normalization/first.json").get("streams").get(1).get("tokens");
-        assertEquals(MAPPER.valueToTree(List.of("rewrite")), tokens.get(0).get("transformations"));
+        JsonNode payload = json(writer, "normalization/first.json");
+        assertEquals(Set.of("streams"), fields(payload));
+        JsonNode tokens = payload.at("/streams/configuration-1");
+        JsonNode rewrite = MAPPER.valueToTree(List.of("rewrite"));
+        assertEquals(rewrite, tokens.get(0).get("transformations"));
         assertTrue(tokens.get(1).get("transformations").isEmpty());
-        assertEquals(MAPPER.valueToTree(List.of("rewrite")), tokens.get(2).get("transformations"));
+        assertEquals(rewrite, tokens.get(2).get("transformations"));
         JsonNode matches = json(writer, "comparisons/first-second.json").get("matches");
-        assertEquals(MAPPER.valueToTree(List.of("rewrite")), matches.get(0).get("transformationsInFirst"));
+        assertEquals(rewrite, matches.get(0).get("transformationsInFirst"));
         assertTrue(matches.get(0).get("transformationsInSecond").isEmpty());
         assertTrue(matches.get(1).get("transformationsInFirst").isEmpty());
     }
@@ -321,12 +319,10 @@ class NormalizationReportWriterTest {
 
         JsonNode data = json(export(reporting), "normalization/first.json");
 
-        JsonNode baselineTokens = data.get("streams").get(0).get("tokens");
-        JsonNode reportingTokens = data.get("streams").get(1).get("tokens");
+        JsonNode baselineTokens = data.get("streams").get("configuration-0");
+        JsonNode reportingTokens = data.get("streams").get("configuration-1");
         JsonNode baselineToken = baselineTokens.get(1);
         JsonNode reportingToken = reportingTokens.get(0);
-        assertEquals(1, baselineToken.get("index").asInt());
-        assertEquals(0, reportingToken.get("index").asInt());
         assertEquals(1, baselineToken.get("region").get("startLine").asInt());
         assertEquals(8, reportingToken.get("region").get("startLine").asInt());
         assertTrue(baselineToken.get("correspondenceKey").isIntegralNumber());
@@ -340,7 +336,7 @@ class NormalizationReportWriterTest {
         assertEquals(sameRegionKey, reportingTokens.get(1).get("correspondenceKey"));
 
         assertEquals(Set.of("streams"), fields(data));
-        assertEquals(Set.of("index", "type", "region", "transformations", "fileEnd", "correspondenceKey"), fields(baselineToken));
+        assertEquals(Set.of("type", "region", "transformations", "fileEnd", "correspondenceKey"), fields(baselineToken));
         assertFalse(data.toString().contains("private-node-anchor"));
     }
 
@@ -360,8 +356,8 @@ class NormalizationReportWriterTest {
 
         JsonNode data = json(export(reporting), "normalization/first.json");
 
-        JsonNode baselineTokens = data.get("streams").get(0).get("tokens");
-        JsonNode reportingTokens = data.get("streams").get(1).get("tokens");
+        JsonNode baselineTokens = data.get("streams").get("configuration-0");
+        JsonNode reportingTokens = data.get("streams").get("configuration-1");
         assertTrue(baselineTokens.get(0).get("region").isNull());
         assertEquals("first/nested/Main.java", reportingTokens.get(0).get("region").get("file").asText());
         for (int index = 0; index < 2; index++) {
@@ -390,40 +386,43 @@ class NormalizationReportWriterTest {
         second.setTokenList(List.of(token(file, 8, "private-common-anchor"), token(file, 8, "private-added-anchor"), fileEnd(file)));
         var reporting = new ConfigurationResult(List.of(() -> "last"), result(true, first, second, third));
         var snapshot = NormalizationSnapshot.from(new NormalizationAnalysis.Result(List.of(baseline, middle, reporting), reporting));
-        var writer = new TestableReportWriter();
-        new NormalizationReportWriter(writer).write(snapshot,
-                Map.of(first.getRoot(), "first", second.getRoot(), "second", third.getRoot(), "third", directory.resolve("missing"), "missing"),
-                Map.of());
+        var missing = submission("missing");
+        var report = result(true, first, second, third, missing);
+        doReturn(List.of(new JPlagComparison(first, second, List.of(), List.of()), new JPlagComparison(third, missing, List.of(), List.of())))
+                .when(report).getComparisons(anyInt());
+        report.setNormalizationAnalysis(snapshot);
+        var writer = export(report);
 
         JsonNode metadata = json(writer, "normalizationAnalysis.json");
         assertEquals(3, metadata.get("configurations").size());
         assertEquals(Set.of("first", "second", "third"), fields(metadata.get("submissions")));
+        assertTrue(writer.jsonEntries.containsKey(RelativePath.of("tokens", "missing.json")));
+        assertFalse(writer.jsonEntries.containsKey(RelativePath.of("normalization", "missing.json")));
         JsonNode firstData = json(writer, "normalization/first.json");
         JsonNode secondData = json(writer, "normalization/second.json");
         JsonNode thirdData = json(writer, "normalization/third.json");
         String baselineId = snapshot.configurations().get(0).id();
         String middleId = snapshot.configurations().get(1).id();
         String reportingId = snapshot.configurations().get(2).id();
-        assertEquals(List.of(baselineId, reportingId), firstData.get("streams").findValuesAsString("configurationId"));
-        assertEquals(List.of(baselineId, middleId, reportingId), secondData.get("streams").findValuesAsString("configurationId"));
-        assertEquals(List.of(middleId, reportingId), thirdData.get("streams").findValuesAsString("configurationId"));
+        assertEquals(Set.of(baselineId, reportingId), fields(firstData.get("streams")));
+        assertEquals(Set.of(baselineId, middleId, reportingId), fields(secondData.get("streams")));
+        assertEquals(Set.of(middleId, reportingId), fields(thirdData.get("streams")));
         for (JsonNode data : List.of(firstData, secondData, thirdData)) {
             assertEquals(Set.of("streams"), fields(data));
-            JsonNode key = data.get("streams").get(0).get("tokens").get(0).get("correspondenceKey");
+            JsonNode key = data.get("streams").iterator().next().get(0).get("correspondenceKey");
             assertTrue(key.isIntegralNumber());
             for (JsonNode stream : data.get("streams")) {
-                JsonNode token = stream.get("tokens").get(0);
-                assertTrue(token.get("region").isNull());
+                JsonNode token = stream.get(0);
                 assertEquals(key, token.get("correspondenceKey"));
             }
         }
 
         JsonNode secondStreams = secondData.get("streams");
-        assertEquals(2, secondStreams.get(0).get("tokens").size());
-        JsonNode addedKey = secondStreams.get(1).get("tokens").get(1).get("correspondenceKey");
+        assertEquals(2, secondStreams.get(baselineId).size());
+        JsonNode addedKey = secondStreams.get(middleId).get(1).get("correspondenceKey");
         assertTrue(addedKey.isIntegralNumber());
-        assertEquals(addedKey, secondStreams.get(2).get("tokens").get(1).get("correspondenceKey"));
-        assertNotEquals(secondStreams.get(0).get("tokens").get(0).get("correspondenceKey"), addedKey);
+        assertEquals(addedKey, secondStreams.get(reportingId).get(1).get("correspondenceKey"));
+        assertNotEquals(secondStreams.get(baselineId).get(0).get("correspondenceKey"), addedKey);
         assertFalse(secondData.toString().contains("private-common-anchor"));
         assertFalse(secondData.toString().contains("private-added-anchor"));
     }
