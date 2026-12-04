@@ -9,9 +9,13 @@ import java.text.SimpleDateFormat;
 import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -26,16 +30,18 @@ import de.jplag.Language;
 import de.jplag.SharedTokenType;
 import de.jplag.Submission;
 import de.jplag.Token;
+import de.jplag.analysis.NormalizationSnapshot;
 import de.jplag.analysis.SourceRegion;
 import de.jplag.options.JPlagOptions;
 import de.jplag.reporting.FilePathUtil;
 import de.jplag.reporting.jsonfactory.BaseCodeReportWriter;
 import de.jplag.reporting.jsonfactory.ComparisonReportWriter;
-import de.jplag.reporting.jsonfactory.NormalizationReportWriter;
 import de.jplag.reporting.reportobject.mapper.ClusteringResultMapper;
 import de.jplag.reporting.reportobject.mapper.MetricMapper;
 import de.jplag.reporting.reportobject.model.Cluster;
 import de.jplag.reporting.reportobject.model.FailedSubmission;
+import de.jplag.reporting.reportobject.model.ReportToken;
+import de.jplag.reporting.reportobject.model.ReportToken.Region;
 import de.jplag.reporting.reportobject.model.RunInformation;
 import de.jplag.reporting.reportobject.model.SubmissionFile;
 import de.jplag.reporting.reportobject.model.SubmissionFileIndex;
@@ -100,9 +106,7 @@ public class ReportObjectFactory {
         buildSubmissionToIdMap(result);
         Collection<Submission> submissions = getSubmissions(result.getComparisons(result.getOptions().maximumNumberOfComparisons()));
 
-        Map<Path, Map<Path, String>> archivedFiles = copySubmissionFilesToReport(submissions, result.getOptions().language());
-        writeTokenStreams(submissions, archivedFiles);
-        writeNormalizationReport(result, submissions, archivedFiles);
+        writeSubmissions(submissions, result.getOptions().language(), result.getNormalizationAnalysis().orElse(null));
 
         writeComparisons(result);
 
@@ -125,77 +129,70 @@ public class ReportObjectFactory {
         submissionToIdFunction = (Submission submission) -> submissionNameToIdMap.get(submission.getName());
     }
 
-    private Map<Path, Map<Path, String>> copySubmissionFilesToReport(Collection<Submission> submissions, Language language) {
-        Map<Path, Map<Path, String>> archivedFiles = new HashMap<>();
+    private void writeSubmissions(Collection<Submission> submissions, Language language, NormalizationSnapshot analysis) {
         logger.info("Start to export results...");
+        Map<String, String> analysisEntries = new TreeMap<>();
         for (Submission submission : submissions) {
-            Path submissionRoot = submission.getRoot().toPath().toAbsolutePath().normalize();
-            for (File file : submission.getFiles()) {
-                Path filePath = FilePathUtil.getRelativeSubmissionPath(file, submission, submissionToIdFunction);
-                Path resultPath = SUBMISSIONS_ROOT_PATH.resolve(filePath);
+            String id = submissionToIdFunction.apply(submission);
+            Map<Path, String> files = copySubmissionFiles(submission, language);
+            writeTokenStream(submission, id, files);
 
-                File fileToCopy = getFileToCopy(language, file);
-                this.resultWriter.addFileContentEntry(resultPath, fileToCopy);
-                if (fileToCopy.isFile()) {
-                    archivedFiles.computeIfAbsent(submissionRoot, key -> new HashMap<>()).put(file.toPath().toAbsolutePath().normalize(),
-                            FilePathUtil.pathAsZipPath(filePath));
-                }
+            Path root = submission.getRoot().toPath().toAbsolutePath().normalize();
+            var analyzed = analysis == null ? null : analysis.submissions().get(root);
+            if (analyzed != null) {
+                Path path = Path.of("normalization", id + ".json");
+                Map<String, List<ReportToken>> streams = new LinkedHashMap<>();
+                analyzed.streams().forEach(
+                        stream -> streams.put(stream.configurationId(), stream.tokens().stream().map(token -> new ReportToken(null, token.type(),
+                                Region.from(token.region(), files), token.fileEnd(), token.correspondenceKey(), token.transformations())).toList()));
+                resultWriter.addJsonEntry(Map.of("streams", streams), path);
+                analysisEntries.put(id, FilePathUtil.pathAsZipPath(path));
             }
         }
-        return archivedFiles;
-    }
 
-    private void writeTokenStreams(Collection<? extends Submission> submissions, Map<Path, Map<Path, String>> archivedFiles) {
-        for (Submission submission : submissions) {
-            Path root = submission.getRoot().toPath().toAbsolutePath().normalize();
-            Map<Path, String> files = archivedFiles.getOrDefault(root, Map.of());
-            List<Token> tokens = submission.getTokenList();
-            Map<String, Integer> keys = new HashMap<>();
-            var data = IntStream.range(0, tokens.size()).mapToObj(index -> {
-                Token token = tokens.get(index);
-                boolean fileEnd = token.getType() == SharedTokenType.FILE_END;
-                var source = fileEnd ? null : SourceRegion.from(token).orElse(null);
-                String archivedPath = source == null ? null : files.get(source.file());
-                TokenRegion region = archivedPath == null ? null
-                        : new TokenRegion(archivedPath, source.startLine(), source.startColumn(), source.endLine(), source.endColumn());
-                String type = token.getType() instanceof Enum<?> value ? value.name() : token.getType().getDescription();
-                String identity = Objects.requireNonNull(token.identity(), "Missing token identity");
-                int key = keys.size();
-                if (keys.putIfAbsent(identity, key) != null) {
-                    throw new IllegalStateException("Duplicate token identity at position " + index + " in " + submission.getName());
-                }
-                return new ReportToken(index, type, region, fileEnd, key);
-            }).toList();
-            resultWriter.addJsonEntry(data, Path.of("tokens", submissionToIdFunction.apply(submission) + ".json"));
+        if (analysis != null) {
+            var metadata = new NormalizationMetadata(analysis.configurations(), analysis.baselineConfigurationId(), analysisEntries);
+            resultWriter.addJsonEntry(metadata, Path.of("normalizationAnalysis.json"));
         }
     }
 
-    private record ReportToken(int index, String type, TokenRegion region, boolean fileEnd, int correspondenceKey) {
+    private Map<Path, String> copySubmissionFiles(Submission submission, Language language) {
+        Map<Path, String> files = new HashMap<>();
+        for (File file : submission.getFiles()) {
+            Path filePath = FilePathUtil.getRelativeSubmissionPath(file, submission, submissionToIdFunction);
+            File source = language.useViewFiles() ? new File(file.getPath() + language.viewFileExtension()) : file;
+            resultWriter.addFileContentEntry(SUBMISSIONS_ROOT_PATH.resolve(filePath), source);
+            if (source.isFile()) {
+                files.put(file.toPath().toAbsolutePath().normalize(), FilePathUtil.pathAsZipPath(filePath));
+            }
+        }
+        return files;
     }
 
-    private record TokenRegion(String file, int startLine, int startColumn, int endLine, int endColumn) {
+    private void writeTokenStream(Submission submission, String id, Map<Path, String> files) {
+        List<Token> tokens = submission.getTokenList();
+        Set<String> identities = new HashSet<>();
+        var data = IntStream.range(0, tokens.size()).mapToObj(index -> {
+            Token token = tokens.get(index);
+            String identity = Objects.requireNonNull(token.identity(), "Missing token identity");
+            if (!identities.add(identity)) {
+                throw new IllegalStateException("Duplicate token identity at position " + index + " in " + submission.getName());
+            }
+            boolean fileEnd = token.getType() == SharedTokenType.FILE_END;
+            var source = fileEnd ? null : SourceRegion.from(token).orElse(null);
+            String type = token.getType() instanceof Enum<?> value ? value.name() : token.getType().getDescription();
+            return new ReportToken(index, type, Region.from(source, files), fileEnd, index, null);
+        }).toList();
+        resultWriter.addJsonEntry(data, Path.of("tokens", id + ".json"));
     }
 
-    private File getFileToCopy(Language language, File file) {
-        return language.useViewFiles() ? new File(file.getPath() + language.viewFileExtension()) : file;
+    private record NormalizationMetadata(List<NormalizationSnapshot.Configuration> configurations, String baselineConfigurationId,
+            Map<String, String> submissions) {
     }
 
     private void writeComparisons(JPlagResult result) {
         ComparisonReportWriter comparisonReportWriter = new ComparisonReportWriter(submissionToIdFunction, this.resultWriter);
         submissionNameToNameToComparisonFileName = comparisonReportWriter.writeComparisonReports(result);
-    }
-
-    private void writeNormalizationReport(JPlagResult result, Collection<? extends Submission> submissions,
-            Map<Path, Map<Path, String>> archivedFiles) {
-        result.getNormalizationAnalysis().ifPresent(analysis -> {
-            Map<Path, String> submissionIds = new HashMap<>();
-            for (Submission submission : submissions) {
-                Path submissionRoot = submission.getRoot().toPath().toAbsolutePath().normalize();
-                submissionIds.put(submissionRoot, submissionToIdFunction.apply(submission));
-            }
-            NormalizationReportWriter normalizationReportWriter = new NormalizationReportWriter(resultWriter);
-            normalizationReportWriter.write(analysis, submissionIds, archivedFiles);
-        });
     }
 
     private void writeBaseCodeReport(JPlagResult result) {
