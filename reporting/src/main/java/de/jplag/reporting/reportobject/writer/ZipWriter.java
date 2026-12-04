@@ -16,7 +16,8 @@ import de.jplag.reporting.serialization.JacksonUtils;
 import de.jplag.util.FileUtils;
 import de.jplag.util.RelativePath;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Writes JPlag result data as a zip.
@@ -53,7 +54,7 @@ public class ZipWriter implements JPlagResultWriter {
     public void addJsonEntry(Object jsonContent, RelativePath path) {
         try {
             FileUtils.write(path.resolveAgainst(root), objectMapper.writeValueAsString(jsonContent));
-        } catch (IOException _) {
+        } catch (IOException | JacksonException _) {
             logger.error(WRITE_JSON_ERROR, path);
         }
     }

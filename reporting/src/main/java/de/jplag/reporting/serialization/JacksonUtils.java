@@ -5,8 +5,9 @@ import java.io.File;
 import de.jplag.Language;
 import de.jplag.frequency.MatchWeightingFunction;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.module.SimpleModule;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.module.SimpleModule;
 
 /**
  * Provides utility functions for Jackson.
@@ -20,13 +21,11 @@ public class JacksonUtils {
      * @return The object mapper
      */
     public static ObjectMapper createNewObjectMapper() {
-        ObjectMapper mapper = new ObjectMapper();
         SimpleModule module = new SimpleModule();
         module.addSerializer(File.class, new FileSerializer());
         module.addSerializer(Language.class, new LanguageSerializer());
         module.addSerializer(Enum.class, new EnumSerializer());
         module.addSerializer(MatchWeightingFunction.class, new SimpleClassNameSerializer());
-        mapper.registerModule(module);
-        return mapper;
+        return JsonMapper.builderWithJackson2Defaults().addModule(module).build();
     }
 }

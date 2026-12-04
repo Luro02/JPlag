@@ -1,10 +1,8 @@
 package de.jplag.reporting.serialization;
 
-import java.io.IOException;
-
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.ser.std.StdSerializer;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ser.std.StdSerializer;
 
 /**
  * Serializes enums only exporting the name of the enum constant.
@@ -15,7 +13,7 @@ public class EnumSerializer extends StdSerializer<Enum> {
     }
 
     @Override
-    public void serialize(Enum anEnum, JsonGenerator jsonGenerator, SerializerProvider serializerProvider) throws IOException {
+    public void serialize(Enum anEnum, JsonGenerator jsonGenerator, SerializationContext serializerProvider) {
         jsonGenerator.writeString(anEnum.name());
     }
 }

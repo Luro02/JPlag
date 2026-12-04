@@ -1,10 +1,8 @@
 package de.jplag.reporting.serialization;
 
-import java.io.IOException;
-
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.ser.std.StdSerializer;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ser.std.StdSerializer;
 
 /**
  * Serializes any object with just it's simple classname converted to uppercase.
@@ -15,7 +13,7 @@ public class SimpleClassNameSerializer extends StdSerializer<Object> {
     }
 
     @Override
-    public void serialize(Object o, JsonGenerator jsonGenerator, SerializerProvider serializerProvider) throws IOException {
+    public void serialize(Object o, JsonGenerator jsonGenerator, SerializationContext serializerProvider) {
         jsonGenerator.writeString(o.getClass().getSimpleName().toUpperCase());
     }
 }

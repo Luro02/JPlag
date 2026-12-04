@@ -1,13 +1,12 @@
 package de.jplag.reporting.serialization;
 
-import java.io.IOException;
 import java.io.Serial;
 
 import de.jplag.Language;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.ser.std.StdSerializer;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ser.std.StdSerializer;
 
 /**
  * Custom Jackson serializer for the {@link Language} class. Serializes a Language object by writing its identifier as a
@@ -34,7 +33,7 @@ public class LanguageSerializer extends StdSerializer<Language> {
     }
 
     @Override
-    public void serialize(Language language, JsonGenerator generator, SerializerProvider provider) throws IOException {
+    public void serialize(Language language, JsonGenerator generator, SerializationContext provider) {
         generator.writeString(language.getIdentifier());
     }
 }

@@ -47,6 +47,8 @@ import de.jplag.regressiontest.model.GoldStandard;
 import de.jplag.regressiontest.model.ResultDescription;
 import de.jplag.reporting.serialization.JacksonUtils;
 
+import tools.jackson.core.JacksonException;
+
 /**
  * Main test suite for regression testing over all languages. The test suite aims to detect changes regarding the
  * detection quality of JPlag. Artificial plagiarisms are compared with the original code. The results are compared with
@@ -70,8 +72,8 @@ class RegressionSuiteTest {
         Map<Language, List<Dataset>> dataSetsByLanguage = testDescriptorFiles.stream().map(testDescriptorFile -> {
             try {
                 return JacksonUtils.createNewObjectMapper().readValue(testDescriptorFile, Dataset.class);
-            } catch (IOException e) {
-                throw new IllegalStateException("The test descriptor " + testDescriptorFile.getName() + " is invalid.");
+            } catch (JacksonException e) {
+                throw new IllegalStateException("The test descriptor " + testDescriptorFile.getName() + " is invalid.", e);
             }
         }).collect(Collectors.groupingBy(Dataset::language));
 
@@ -112,7 +114,7 @@ class RegressionSuiteTest {
             for (ResultDescription resultDescription : resultList) {
                 results.put(resultDescription.identifier(), resultDescription);
             }
-        } catch (IOException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Could not load expected values.", exception);
         }
 
