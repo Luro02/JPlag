@@ -64,7 +64,7 @@ describe('NormalizationAnalysisFactory', () => {
               index: 9,
               type: 'FILE_END',
               region: null,
-              correspondenceKey: null,
+              correspondenceKey: 43,
               transformations: [],
               fileEnd: true
             }
@@ -85,7 +85,7 @@ describe('NormalizationAnalysisFactory', () => {
               index: 8,
               type: 'FILE_END',
               region: { ...region, file: 'files/submission/Other.java' },
-              correspondenceKey: null,
+              correspondenceKey: 44,
               transformations: [],
               fileEnd: true
             }

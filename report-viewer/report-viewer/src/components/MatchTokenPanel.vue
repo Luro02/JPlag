@@ -25,7 +25,7 @@
         role="grid"
         :aria-labelledby="headingId"
         :aria-describedby="instructionsId"
-        class="w-full table-fixed border-separate border-spacing-x-1 border-spacing-y-0.5"
+        class="w-full table-fixed border-separate border-spacing-0"
       >
         <thead class="bg-container sticky top-0 z-10">
           <tr>
@@ -40,9 +40,9 @@
             </th>
           </tr>
         </thead>
-        <tbody>
-          <tr v-for="(pair, index) in rows" :key="index">
-            <td v-for="side in [0, 1]" :key="side" class="p-0">
+        <tbody @pointerleave="hovered = undefined">
+          <tr v-for="(pair, index) in rows" :key="index" @pointerenter="hovered = index">
+            <td v-for="side in [0, 1]" :key="side" class="px-0.5 py-px">
               <button
                 v-if="pair[side]"
                 type="button"
@@ -58,8 +58,6 @@
                   pair[1 - side] ? '' : 'border-dashed! border-gray-400!',
                   active === index ? 'ring-2 ring-blue-600 ring-inset dark:ring-sky-300' : ''
                 ]"
-                @pointerenter="hovered = index"
-                @pointerleave="hovered = undefined"
                 @focus="focusToken(index, side)"
                 @blur="focused = undefined"
                 @click="select(index, side)"
