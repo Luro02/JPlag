@@ -157,14 +157,14 @@ class MatchMergingTest extends TestBase {
         List<Match> matchesAfter = findComparison(comparisonsAfter, "sanityA.java", "sanityB.java").matches();
 
         List<Match> expectedBefore = List.of( //
-                new Match(5, 3, 6, 6), //
-                new Match(11, 12, 6, 6), //
-                new Match(0, 0, 3, 3), //
-                new Match(3, 18, 2, 2), //
-                new Match(17, 20, 2, 2) //
+                new Match(5, 3, 6, 6, List.of(new Match.Tile(5, 3, 6))), //
+                new Match(11, 12, 6, 6, List.of(new Match.Tile(11, 12, 6))), //
+                new Match(0, 0, 3, 3, List.of(new Match.Tile(0, 0, 3))), //
+                new Match(3, 18, 2, 2, List.of(new Match.Tile(3, 18, 2))), //
+                new Match(17, 20, 2, 2, List.of(new Match.Tile(17, 20, 2))) //
         );
 
-        List<Match> expectedAfter = List.of(new Match(5, 3, 12, 15));
+        List<Match> expectedAfter = List.of(new Match(5, 3, 12, 15, List.of(new Match.Tile(5, 3, 6), new Match.Tile(11, 12, 6))));
 
         assertIterableEquals(expectedBefore, matchesBefore);
 

@@ -1,5 +1,7 @@
 package de.jplag;
 
+import java.util.List;
+
 /**
  * Represents two code fragments in two submissions that are structurally similar. These sections are usually identical
  * token subsequences, but can vary slightly when employing post-processing mechanisms, for example subsequence match
@@ -8,8 +10,34 @@ package de.jplag;
  * @param startOfSecond is the index of the first token of the match in the second submission.
  * @param lengthOfFirst is the length of these similar sections (number of tokens) in the first submission.
  * @param lengthOfSecond is the length of these similar sections (number of tokens) in the second submission.
+ * @param tiles exact matched subsequences inside the outer range. A merged range can contain gaps between these
+ * subsequences. An empty list means no exact subsequences were recorded.
  */
-public record Match(int startOfFirst, int startOfSecond, int lengthOfFirst, int lengthOfSecond) {
+public record Match(int startOfFirst, int startOfSecond, int lengthOfFirst, int lengthOfSecond, List<Tile> tiles) {
+
+    public Match {
+        tiles = List.copyOf(tiles);
+    }
+
+    /**
+     * Creates a range without information about its exact matches.
+     * @param startOfFirst zero-based start of the outer range in the first submission
+     * @param startOfSecond zero-based start of the outer range in the second submission
+     * @param lengthOfFirst number of tokens in the first range
+     * @param lengthOfSecond number of tokens in the second range
+     */
+    public Match(int startOfFirst, int startOfSecond, int lengthOfFirst, int lengthOfSecond) {
+        this(startOfFirst, startOfSecond, lengthOfFirst, lengthOfSecond, List.of());
+    }
+
+    /**
+     * A pair of exact subsequences. Tokens at the same offset from the two starts match each other.
+     * @param startOfFirst zero-based start in the first submission
+     * @param startOfSecond zero-based start in the second submission
+     * @param length number of corresponding tokens
+     */
+    public record Tile(int startOfFirst, int startOfSecond, int length) {
+    }
 
     /**
      * Checks if two matches overlap.

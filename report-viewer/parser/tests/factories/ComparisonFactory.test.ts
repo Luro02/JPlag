@@ -51,6 +51,7 @@ describe('Test JSON to Comparison', () => {
     expect(comparison.similarities[MetricJsonIdentifier.MAXIMUM_LENGTH]).toBe(462)
 
     expect(comparison.allMatches.length).toBe(4)
+    expect(comparison.allMatches.every((match) => match.tiles === undefined)).toBe(true)
     expect(comparison.matchesInFirstSubmission.size).toBe(2)
     expect(comparison.matchesInSecondSubmissions.size).toBe(2)
 
@@ -85,5 +86,23 @@ describe('Test JSON to Comparison', () => {
     expect(root2Submission!.tokenCount).toBe(100)
     expect(root1Submission!.matchedTokenCount).toBe(90)
     expect(root2Submission!.matchedTokenCount).toBe(89)
+  })
+
+  it('preserves verified tile indices', () => {
+    const data = JSON.parse(validNew)
+    const original = data.matches[0]
+    const tiles = [
+      { startOfFirst: 3, startOfSecond: 5, length: 2 },
+      { startOfFirst: 5, startOfSecond: 8, length: 3 }
+    ]
+    original.tiles = tiles
+    const comparison = createComparison(JSON.stringify(data))
+    const match = comparison.allMatches.find(
+      (match) =>
+        match.firstFileName === original.firstFileName.replaceAll('\\', '/') &&
+        match.startInFirst.tokenListIndex === original.startInFirst.tokenListIndex &&
+        match.startInSecond.tokenListIndex === original.startInSecond.tokenListIndex
+    )
+    expect(match?.tiles).toEqual(tiles)
   })
 })
