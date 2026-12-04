@@ -42,9 +42,9 @@ export interface NormalizationToken {
   /**
    * Tokens with the same key correspond across configurations of this submission.
    * Keys are opaque and cannot be compared across submissions. Repeated keys form
-   * many-to-many groups; null excludes a token from correspondence, including file ends.
+   * many-to-many groups.
    */
-  correspondenceKey: number | null
+  correspondenceKey: number
   transformations: string[]
   fileEnd: boolean
 }

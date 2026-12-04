@@ -64,13 +64,14 @@ class NormalizationSnapshotTest {
     }
 
     @Test
-    void fileEndsAreExcludedFromCorrespondenceEvenWithAnOccurrenceKey() {
+    void fileEndsKeepCorrespondenceAcrossStreams() {
         var marker = withIdentity(Token.fileEnd(SOURCE), "file-end");
-        var fileEnd = streams(List.of(marker)).getFirst().tokens().getFirst();
+        var result = streams(List.of(marker), List.of(withIdentity(Token.fileEnd(SOURCE), "file-end")));
+        var fileEnd = result.getFirst().tokens().getFirst();
 
         assertTrue(fileEnd.fileEnd());
         assertNull(fileEnd.region());
-        assertNull(fileEnd.correspondenceKey());
+        assertEquals(fileEnd.correspondenceKey(), result.getLast().tokens().getFirst().correspondenceKey());
     }
 
     @Test

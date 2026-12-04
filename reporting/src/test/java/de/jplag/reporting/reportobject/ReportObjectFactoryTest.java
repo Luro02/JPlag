@@ -17,6 +17,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import de.jplag.JPlag;
 import de.jplag.JPlagResult;
+import de.jplag.Submission;
+import de.jplag.Token;
 import de.jplag.Version;
 import de.jplag.exceptions.ExitException;
 import de.jplag.java.JavaLanguage;
@@ -81,6 +83,23 @@ class ReportObjectFactoryTest {
             assertEquals("sanityA.java/sanityA.java", firstTokens.get(11).get("region").get("file").asText());
             assertTrue(firstTokens.get(firstTokens.size() - 1).get("fileEnd").asBoolean());
         }
+    }
+
+    @Test
+    void writesReportForTokensReplacedAfterParsing(@TempDir Path directory) throws ExitException, IOException {
+        var result = JPlag.run(new JPlagOptions(new JavaLanguage(), Set.of(BASE_PATH.resolve("merging")), Set.of()));
+        Submission submission = result.getAllComparisons().getFirst().firstSubmission();
+        submission.setTokenList(submission.getTokenList().stream().map(ReportObjectFactoryTest::copyWithoutIdentity).toList());
+
+        Path archive = directory.resolve("replaced.jplag");
+        new ReportObjectFactory(archive).createAndSaveReport(result);
+
+        assertTrue(isArchive(archive));
+    }
+
+    private static Token copyWithoutIdentity(Token token) {
+        return new Token(token.getType(), token.getFile(), token.getStartLine(), token.getStartColumn(), token.getEndLine(), token.getEndColumn(),
+                token.getLength());
     }
 
     private JsonNode readEntry(ZipFile zip, String path) throws IOException {

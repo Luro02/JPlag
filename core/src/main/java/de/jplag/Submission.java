@@ -198,11 +198,14 @@ public class Submission implements Comparable<Submission> {
     }
 
     /**
-     * Sets the tokens that have been parsed from the files this submission consists of.
+     * Sets the tokens that have been parsed from the files this submission consists of. Tokens without an identity receive
+     * one from their file and position within it, as after parsing, so that reports can tell them apart.
      * @param tokenList is the list of these tokens.
+     * @throws IllegalStateException if a token has neither an identity nor a file
      */
     public void setTokenList(List<Token> tokenList) {
         this.tokenList = List.copyOf(tokenList);
+        assignMissingTokenIdentities();
     }
 
     /**

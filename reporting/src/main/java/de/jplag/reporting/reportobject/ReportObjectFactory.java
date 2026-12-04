@@ -166,6 +166,7 @@ public class ReportObjectFactory {
             Path root = submission.getRoot().toAbsolutePath().normalize();
             Map<Path, String> files = archivedFiles.getOrDefault(root, Map.of());
             List<Token> tokens = submission.getTokenList();
+            Map<String, Integer> keys = new HashMap<>();
             var data = IntStream.range(0, tokens.size()).mapToObj(index -> {
                 Token token = tokens.get(index);
                 boolean fileEnd = token.getType() == SharedTokenType.FILE_END;
@@ -174,13 +175,18 @@ public class ReportObjectFactory {
                 TokenRegion region = archivedPath == null ? null
                         : new TokenRegion(archivedPath, source.startLine(), source.startColumn(), source.endLine(), source.endColumn());
                 String type = token.getType() instanceof Enum<?> value ? value.name() : token.getType().getDescription();
-                return new ReportToken(index, type, region, fileEnd);
+                String identity = Objects.requireNonNull(token.identity(), "Missing token identity");
+                int key = keys.size();
+                if (keys.putIfAbsent(identity, key) != null) {
+                    throw new IllegalStateException("Duplicate token identity at position " + index + " in " + submission.getName());
+                }
+                return new ReportToken(index, type, region, fileEnd, key);
             }).toList();
             resultWriter.addJsonEntry(data, RelativePath.of("tokens", submissionToIdFunction.apply(submission) + ".json"));
         }
     }
 
-    private record ReportToken(int index, String type, TokenRegion region, boolean fileEnd) {
+    private record ReportToken(int index, String type, TokenRegion region, boolean fileEnd, int correspondenceKey) {
     }
 
     private record TokenRegion(String file, int startLine, int startColumn, int endLine, int endColumn) {
