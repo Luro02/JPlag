@@ -14,6 +14,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 
 import java.nio.file.Files;
@@ -33,14 +34,14 @@ import de.jplag.JPlagComparison;
 import de.jplag.JPlagResult;
 import de.jplag.Match;
 import de.jplag.NormalizableLanguage;
-import de.jplag.Normalization;
 import de.jplag.Submission;
 import de.jplag.SubmissionSet;
 import de.jplag.Token;
 import de.jplag.TokenType;
-import de.jplag.analysis.ConfigurationResult;
 import de.jplag.analysis.NormalizationAnalysis;
 import de.jplag.analysis.NormalizationSnapshot;
+import de.jplag.analysis.NormalizationSnapshot.CapturedRun;
+import de.jplag.analysis.NormalizationSnapshot.Configuration;
 import de.jplag.analysis.delta.DeltaRecorder;
 import de.jplag.exceptions.FileException;
 import de.jplag.java.JavaLanguage;
@@ -76,10 +77,10 @@ class NormalizationReportWriterTest {
     void roundTripsInspectorDataAndSourcePathsThroughZipWriter() throws Exception {
         var first = submission("first");
         var second = submission("second");
-        var baseline = new ConfigurationResult(List.of(), result(false, first, second));
+        var baseline = capture(0, List.of(), result(false, first, second));
         var reporting = result(true, first, second);
-        var normalized = new ConfigurationResult(List.of(() -> "selected"), reporting);
-        var snapshot = NormalizationSnapshot.from(new NormalizationAnalysis.Result(List.of(baseline, normalized), normalized));
+        var normalized = capture(1, List.of("selected"), reporting);
+        var snapshot = NormalizationSnapshot.from(List.of(baseline, normalized), normalized);
         reporting.setNormalizationAnalysis(snapshot);
         Path archive = directory.resolve("normalization.jplag");
 
@@ -132,14 +133,13 @@ class NormalizationReportWriterTest {
                 token(file, 4, "baseline-statement"), token(unavailable, 1, "unavailable-statement"), token(unavailable, 4, "baseline-unavailable"),
                 unlocated, fileEnd(unavailable));
         first.setTokenList(baselineTokens);
-        var baseline = new ConfigurationResult(List.of(), result(false, first, second, excluded));
+        var baseline = capture(0, List.of(), result(false, first, second, excluded));
         first.setTokenList(List.of(token(file, 1, "main-statement"), token(file, 1, "same-region-statement"), token(file, 1, "added-statement"),
                 token(file, 8, "reporting-statement"), token(unavailable, 1, "unavailable-statement"), token(unavailable, 8, "reporting-unavailable"),
                 fileEnd(file)));
         var reporting = result(true, first, second, excluded);
-        var fullyNormalized = new ConfigurationResult(List.of(() -> "Z", () -> "A"), reporting);
-        reporting.setNormalizationAnalysis(
-                NormalizationSnapshot.from(new NormalizationAnalysis.Result(List.of(baseline, fullyNormalized), fullyNormalized)));
+        var fullyNormalized = capture(1, List.of("Z", "A"), reporting);
+        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, fullyNormalized), fullyNormalized));
         var writer = export(reporting);
         JsonNode metadata = json(writer, "normalizationAnalysis.json");
 
@@ -233,12 +233,12 @@ class NormalizationReportWriterTest {
     void missingArchivedSourceRetainsCorrespondenceKeys() throws Exception {
         var first = submission("first");
         var second = submission("second");
-        var baseline = new ConfigurationResult(List.of(), result(false, first, second));
+        var baseline = capture(0, List.of(), result(false, first, second));
         Path file = first.getFiles().iterator().next();
         first.setTokenList(List.of(token(file, 1, "main-statement"), fileEnd(file)));
         var reporting = result(true, first, second);
-        var normalized = new ConfigurationResult(List.of(), reporting);
-        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(new NormalizationAnalysis.Result(List.of(baseline, normalized), normalized)));
+        var normalized = capture(1, List.of(), reporting);
+        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized), normalized));
         Files.delete(file);
         var writer = new TestableReportWriter() {
             @Override
@@ -278,7 +278,7 @@ class NormalizationReportWriterTest {
         first.setTokenList(before);
         Path secondFile = second.getFiles().iterator().next();
         second.setTokenList(List.of(token(secondFile, 1, "main-statement"), token(secondFile, 3, "second-statement"), fileEnd(secondFile)));
-        var baseline = new ConfigurationResult(List.of(), result(false, first, second));
+        var baseline = capture(0, List.of(), result(false, first, second));
         var recorder = new DeltaRecorder();
         recorder.initialize(() -> before);
         recorder.beginScope("rewrite", () -> before);
@@ -287,8 +287,8 @@ class NormalizationReportWriterTest {
         first.setTokenList(after);
         doReturn(Optional.of(recorder.complete(after))).when(first).getNormalizationHistory();
         var reporting = result(true, List.of(new Match(0, 0, 1, 1), new Match(1, 1, 1, 1)), first, second);
-        var normalized = new ConfigurationResult(List.of(() -> "rewrite"), reporting);
-        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(new NormalizationAnalysis.Result(List.of(baseline, normalized), normalized)));
+        var normalized = capture(1, List.of("rewrite"), reporting);
+        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized), normalized));
 
         var writer = export(reporting);
 
@@ -311,11 +311,11 @@ class NormalizationReportWriterTest {
         var second = submission("second");
         Path file = first.getFiles().iterator().next();
         first.setTokenList(List.of(fileEnd(file), token(file, 1, "private-node-anchor"), token(file, 1, "same-region-statement")));
-        var baseline = new ConfigurationResult(List.of(), result(false, first, second));
+        var baseline = capture(0, List.of(), result(false, first, second));
         first.setTokenList(List.of(token(file, 8, "private-node-anchor"), token(file, 8, "same-region-statement"), fileEnd(file)));
         var reporting = result(true, first, second);
-        var normalized = new ConfigurationResult(List.of(), reporting);
-        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(new NormalizationAnalysis.Result(List.of(baseline, normalized), normalized)));
+        var normalized = capture(1, List.of(), reporting);
+        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized), normalized));
 
         JsonNode data = json(export(reporting), "normalization/first.json");
 
@@ -348,11 +348,11 @@ class NormalizationReportWriterTest {
         doReturn(Map.of(file, 2)).when(first).getTokenCountPerFile();
         Path unarchived = directory.resolve("private-unarchived.java");
         first.setTokenList(List.of(token(unarchived, 1, "unarchived"), token(file, 1, "archived")));
-        var baseline = new ConfigurationResult(List.of(), result(false, first, second));
+        var baseline = capture(0, List.of(), result(false, first, second));
         first.setTokenList(List.of(token(file, 8, "unarchived"), token(file, 8, "archived")));
         var reporting = result(true, first, second);
-        var normalized = new ConfigurationResult(List.of(), reporting);
-        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(new NormalizationAnalysis.Result(List.of(baseline, normalized), normalized)));
+        var normalized = capture(1, List.of(), reporting);
+        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized), normalized));
 
         JsonNode data = json(export(reporting), "normalization/first.json");
 
@@ -380,12 +380,12 @@ class NormalizationReportWriterTest {
         var third = submission("third");
         Path file = second.getFiles().iterator().next();
         second.setTokenList(List.of(token(file, 1, "private-common-anchor"), fileEnd(file)));
-        var baseline = new ConfigurationResult(List.of(), result(false, first, second));
+        var baseline = capture(0, List.of(), result(false, first, second));
         second.setTokenList(List.of(token(file, 4, "private-common-anchor"), token(file, 4, "private-added-anchor"), fileEnd(file)));
-        var middle = new ConfigurationResult(List.of(() -> "middle"), result(true, second, third));
+        var middle = capture(1, List.of("middle"), result(true, second, third));
         second.setTokenList(List.of(token(file, 8, "private-common-anchor"), token(file, 8, "private-added-anchor"), fileEnd(file)));
-        var reporting = new ConfigurationResult(List.of(() -> "last"), result(true, first, second, third));
-        var snapshot = NormalizationSnapshot.from(new NormalizationAnalysis.Result(List.of(baseline, middle, reporting), reporting));
+        var reporting = capture(2, List.of("last"), result(true, first, second, third));
+        var snapshot = NormalizationSnapshot.from(List.of(baseline, middle, reporting), reporting);
         var missing = submission("missing");
         var report = result(true, first, second, third, missing);
         doReturn(List.of(new JPlagComparison(first, second, List.of(), List.of()), new JPlagComparison(third, missing, List.of(), List.of())))
@@ -431,33 +431,36 @@ class NormalizationReportWriterTest {
     void snapshotIsDetachedImmutableAndContainsNoResultCycle() throws Exception {
         var first = submission("first");
         Path root = first.getRoot();
-        var baseline = new ConfigurationResult(List.of(), result(false, first));
-        List<Normalization> selection = new ArrayList<>(List.of(() -> "first", () -> "second"));
-        var reporting = new ConfigurationResult(selection, result(true, first));
-        var snapshot = NormalizationSnapshot.from(new NormalizationAnalysis.Result(List.of(baseline, reporting), reporting));
+        var baseline = capture(0, List.of(), result(false, first));
+        List<String> selection = new ArrayList<>(List.of("first", "second"));
+        var result = result(true, first);
+        var reporting = capture(1, selection, result);
+        var snapshot = NormalizationSnapshot.from(List.of(baseline, reporting), reporting);
         first.setTokenList(List.of());
         selection.clear();
-        reporting.result().setNormalizationAnalysis(snapshot);
+        result.setNormalizationAnalysis(snapshot);
 
         assertEquals(List.of("first", "second"), snapshot.configurations().get(1).normalizations());
-        assertEquals(2, snapshot.submissions().get(root).streams().get(0).tokens().size());
+        assertEquals(2, snapshot.submissions().get(root).streams().firstEntry().getValue().size());
         assertThrows(UnsupportedOperationException.class, () -> snapshot.submissions().clear());
         assertThrows(UnsupportedOperationException.class, () -> snapshot.configurations().clear());
         assertDetached(snapshot);
     }
 
     @Test
-    void runAttachesSnapshotToReportingResultOnly() throws Exception {
+    void baselinePreparesTokensAndOnlyTheReportingConfigurationCompares() throws Exception {
         var first = submission("first");
         var baseline = result(false, first);
+        var baselineSubmissions = baseline.getSubmissions();
         var reporting = result(true, first);
         var language = mock(NormalizableLanguage.class);
         when(language.availableNormalizations()).thenReturn(List.of(() -> "selected"));
         when(language.withNormalizations(any())).thenReturn(language);
         try (var jplag = mockStatic(JPlag.class)) {
-            jplag.when(() -> JPlag.runConfiguration(argThat(options -> options.normalizationAnalysisOptions().enabled()))).thenReturn(baseline,
-                    reporting);
+            jplag.when(() -> JPlag.prepareSubmissions(argThat(options -> !options.normalize()))).thenReturn(baselineSubmissions);
+            jplag.when(() -> JPlag.runConfiguration(argThat(JPlagOptions::normalize))).thenReturn(reporting);
             assertSame(reporting, NormalizationAnalysis.run(language, reporting.getOptions()));
+            jplag.verify(() -> JPlag.runConfiguration(any()), times(1));
         }
         assertTrue(baseline.getNormalizationAnalysis().isEmpty());
         assertTrue(reporting.getNormalizationAnalysis().isPresent());
@@ -467,7 +470,7 @@ class NormalizationReportWriterTest {
         if (value == null || value instanceof Path) {
             return;
         }
-        assertFalse(value instanceof JPlagResult || value instanceof ConfigurationResult || value instanceof Token);
+        assertFalse(value instanceof JPlagResult || value instanceof CapturedRun || value instanceof Token);
         if (value instanceof Map<?, ?> map) {
             for (var entry : map.entrySet()) {
                 assertDetached(entry.getKey());
@@ -508,6 +511,12 @@ class NormalizationReportWriterTest {
         var result = spy(new JPlagResult(comparisons, submissionSet, 0, 0, options));
         doReturn(List.of()).when(result).getClusteringResult();
         return result;
+    }
+
+    private CapturedRun capture(int index, List<String> names, JPlagResult result) {
+        String name = index == 0 ? "Baseline" : "Fully normalized";
+        var config = new Configuration("configuration-" + index, name, names, result.getOptions().normalize());
+        return NormalizationSnapshot.capture(config, result.getSubmissions());
     }
 
     private TestableReportWriter export(JPlagResult result) throws FileException {
