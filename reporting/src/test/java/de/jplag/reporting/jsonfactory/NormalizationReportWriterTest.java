@@ -111,6 +111,9 @@ class NormalizationReportWriterTest {
                 JsonNode baselineKey = payload.get("streams").get(0).get("tokens").get(0).get("correspondenceKey");
                 assertTrue(baselineKey.isIntegralNumber());
                 assertEquals(baselineKey, payload.get("streams").get(1).get("tokens").get(0).get("correspondenceKey"));
+                JsonNode core = MAPPER.readTree(zip.getInputStream(zip.getEntry("tokens/" + submissionId + ".json")));
+                assertEquals(baselineKey, core.get(0).get("correspondenceKey"));
+                assertEquals(payload.get("streams").get(1).get("tokens").get(1).get("correspondenceKey"), core.get(1).get("correspondenceKey"));
             }
         }
     }
@@ -159,6 +162,10 @@ class NormalizationReportWriterTest {
         assertEquals(Set.of("streams"), fields(data));
         JsonNode baselineStream = data.get("streams").get(0);
         JsonNode reportingStream = data.get("streams").get(1);
+        JsonNode coreTokens = json(writer, "tokens/first.json");
+        for (int index = 0; index < coreTokens.size(); index++) {
+            assertEquals(reportingStream.get("tokens").get(index).get("correspondenceKey"), coreTokens.get(index).get("correspondenceKey"));
+        }
         assertEquals(Set.of("configurationId", "tokens"), fields(baselineStream));
         assertEquals(baselineConfiguration.get("id"), baselineStream.get("configurationId"));
         assertEquals(reportingConfiguration.get("id"), reportingStream.get("configurationId"));
@@ -172,7 +179,7 @@ class NormalizationReportWriterTest {
                 assertEquals(Set.of("index", "type", "region", "transformations", "fileEnd", "correspondenceKey"), fields(token));
                 if (token.get("fileEnd").asBoolean()) {
                     assertTrue(token.get("region").isNull());
-                    assertTrue(token.get("correspondenceKey").isNull());
+                    assertTrue(token.get("correspondenceKey").isIntegralNumber());
                 }
             }
         }
@@ -324,8 +331,7 @@ class NormalizationReportWriterTest {
         assertEquals(8, reportingToken.get("region").get("startLine").asInt());
         assertTrue(baselineToken.get("correspondenceKey").isIntegralNumber());
         assertEquals(baselineToken.get("correspondenceKey"), reportingToken.get("correspondenceKey"));
-        assertTrue(baselineTokens.get(0).get("correspondenceKey").isNull());
-        assertTrue(reportingTokens.get(2).get("correspondenceKey").isNull());
+        assertEquals(baselineTokens.get(0).get("correspondenceKey"), reportingTokens.get(2).get("correspondenceKey"));
         assertFalse(baselineTokens.get(2).get("region").isNull());
         assertFalse(reportingTokens.get(1).get("region").isNull());
         JsonNode sameRegionKey = baselineTokens.get(2).get("correspondenceKey");

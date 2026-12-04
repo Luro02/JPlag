@@ -52,14 +52,21 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
 
         Map<Path, Submission> submissions = new LinkedHashMap<>();
         rawRuns.stream().flatMap(run -> run.streamsBySubmission().keySet().stream()).distinct()
-                .forEach(root -> submissions.put(root, captureSubmission(root, runs)));
+                .forEach(root -> submissions.put(root, captureSubmission(root, runs, analysis.reportingRun())));
         return new NormalizationSnapshot(configurations, baselineId, submissions);
     }
 
-    private static Submission captureSubmission(Path root, List<IndexedRun> runs) {
+    private static Submission captureSubmission(Path root, List<IndexedRun> runs, ConfigurationResult reportingRun) {
         List<Stream> streams = new ArrayList<>();
         // One lookup across all configurations also covers tokens absent from the baseline.
         Map<String, Integer> keys = new HashMap<>();
+        // The core report assigns keys in reporting-stream order as well.
+        CapturedStream reporting = reportingRun.streamsBySubmission().get(root);
+        if (reporting != null) {
+            for (Token token : reporting.tokens()) {
+                keys.computeIfAbsent(Objects.requireNonNull(token.identity(), "Missing token identity"), _ -> keys.size());
+            }
+        }
         for (IndexedRun entry : runs) {
             CapturedStream stream = entry.run().streamsBySubmission().get(root);
             if (stream != null) {
@@ -76,14 +83,14 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
         for (Token token : stream.tokens()) {
             boolean fileEnd = token.getType() == SharedTokenType.FILE_END;
             SourceRegion region = fileEnd ? null : SourceRegion.from(token).orElse(null);
-            String key = fileEnd ? null : Objects.requireNonNull(token.identity(), "Missing token identity");
-            if (key != null && !identities.add(key)) {
+            String key = Objects.requireNonNull(token.identity(), "Missing token identity");
+            if (!identities.add(key)) {
                 throw new IllegalStateException("Duplicate token identity %s in %s at position %d".formatted(key, configurationId, captured.size()));
             }
-            Integer correspondenceKey = key == null ? null : keys.computeIfAbsent(key, _ -> keys.size());
+            int correspondenceKey = keys.computeIfAbsent(key, _ -> keys.size());
 
             String type = token.getType() instanceof Enum<?> enumType ? enumType.name() : token.getType().getDescription();
-            List<String> transformations = key == null ? List.of() : stream.transformations().getOrDefault(key, List.of());
+            List<String> transformations = stream.transformations().getOrDefault(key, List.of());
             captured.add(new TokenData(type, region, transformations, fileEnd, correspondenceKey));
         }
         return new Stream(configurationId, captured);
@@ -164,17 +171,16 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
      * @param transformations names of recorded normalizations that added or changed this token
      * @param fileEnd {@code true} if this token marks the end of a file
      * @param correspondenceKey opaque key shared by corresponding token occurrences across configurations of this
-     * submission, derived from {@link Token#identity()}. File-end tokens are excluded from correspondence and have a
-     * {@code null} key.
+     * submission, derived from {@link Token#identity()}, including file-end tokens.
      */
-    public record TokenData(String type, SourceRegion region, List<String> transformations, boolean fileEnd, Integer correspondenceKey) {
+    public record TokenData(String type, SourceRegion region, List<String> transformations, boolean fileEnd, int correspondenceKey) {
         /**
          * Defensively copies the captured data.
          * @param type token type name (enum constant name or type description)
          * @param region source code span, or {@code null} for {@code FILE_END} or synthetic tokens without a location
          * @param transformations names of transformations that produced or modified this token
          * @param fileEnd {@code true} if this token marks the end of a file
-         * @param correspondenceKey opaque key shared by corresponding tokens in this submission, or {@code null} if excluded
+         * @param correspondenceKey opaque key shared by corresponding tokens in this submission, including file-end tokens
          */
         public TokenData {
             transformations = List.copyOf(transformations);
