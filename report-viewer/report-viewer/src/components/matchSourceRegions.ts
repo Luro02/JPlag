@@ -7,6 +7,7 @@ import {
 import { getValidatedTiles } from './matchTiles'
 
 type MatchesByFile = Map<string, MatchInSingleFile[]>
+type RepeatedLines = ReadonlyMap<string, ReadonlySet<number>>
 type TileOwner = { match: Match; order: number }
 type LineToken = { start: number; end: number; owner?: TileOwner }
 
@@ -14,7 +15,8 @@ type LineToken = { start: number; end: number; owner?: TileOwner }
 export function getMatchSourceRegions(
   matches: Match[],
   firstTokens: ComparisonToken[],
-  secondTokens: ComparisonToken[]
+  secondTokens: ComparisonToken[],
+  repeatedLines: [first?: RepeatedLines, second?: RepeatedLines] = []
 ): [MatchesByFile, MatchesByFile] {
   const first: MatchesByFile = new Map()
   const second: MatchesByFile = new Map()
@@ -43,8 +45,8 @@ export function getMatchSourceRegions(
     if (firstOwners.size === firstOwnerCount) add(first, new MatchInSingleFile(match, 1))
     if (secondOwners.size === secondOwnerCount) add(second, new MatchInSingleFile(match, 2))
   }
-  addTileRegions(first, firstTokens, firstOwners, 1)
-  addTileRegions(second, secondTokens, secondOwners, 2)
+  addTileRegions(first, firstTokens, firstOwners, 1, repeatedLines[0])
+  addTileRegions(second, secondTokens, secondOwners, 2, repeatedLines[1])
   return [first, second]
 }
 
@@ -52,7 +54,8 @@ function addTileRegions(
   files: MatchesByFile,
   tokens: ComparisonToken[],
   owners: Map<number, TileOwner>,
-  side: 1 | 2
+  side: 1 | 2,
+  repeatedLines?: RepeatedLines
 ) {
   const filesByLine = new Map<string, Map<number, LineToken[]>>()
   for (const token of tokens) {
@@ -78,10 +81,12 @@ function addTileRegions(
   }
 
   for (const [file, lines] of filesByLine) {
+    const repeated = repeatedLines?.get(file)
     let previousLine = 0
     let previousEndOwner: TileOwner | undefined
     for (const [line, parts] of [...lines].sort(([first], [second]) => first - second)) {
-      const highlights = highlightLine(parts)
+      // An excerpt can include code whose tokens belong to a different visit to this line.
+      const highlights = highlightLine(parts, !repeated?.has(line))
       const first = highlights[0]
 
       // These are neighboring lines with token regions. Only bridge the gap
@@ -115,7 +120,7 @@ function addTileRegions(
   }
 }
 
-function highlightLine(tokens: LineToken[]) {
+function highlightLine(tokens: LineToken[], extend: boolean) {
   if (!tokens.some(({ owner }) => owner)) return []
 
   // A distinct unpaired token stays clear even if a broader matched token overlaps it.
@@ -136,7 +141,7 @@ function highlightLine(tokens: LineToken[]) {
     const left = segments[index - 1]?.token?.owner
     const right = segments[index + 1]?.token?.owner
     const betweenTiles = left && right && left.match === right.match && left !== right
-    const owner = token ? token.owner : betweenTiles ? undefined : (left ?? right)
+    const owner = token ? token.owner : extend && !betweenTiles ? (left ?? right) : undefined
     if (!owner) continue
 
     const previous = highlights.at(-1)

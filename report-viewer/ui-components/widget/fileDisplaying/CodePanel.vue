@@ -47,7 +47,7 @@
               gridRowStart: index + 1
             }"
           >
-            {{ index + 1 }}
+            {{ originalLines ? originalLines[index] : index + 1 }}
           </div>
           <!-- One row in table per code line -->
           <CodeLine
@@ -88,6 +88,7 @@ import { highlight } from './CodeHighlighter'
 import CodeLine from './CodeLine.vue'
 
 const props = defineProps({
+  originalLines: { type: Array<number | undefined>, default: undefined },
   /**
    * Code lines of the file.
    */
@@ -127,8 +128,13 @@ function regionOnLine(line: number) {
   if (region && region.startLine <= line && line <= region.endLine) return region
 }
 
-const codeLines: Ref<{ line: string; matches: MatchInSingleFile[] }[]> = computed(() =>
-  highlight(props.file.data, props.highlightLanguage).map((line, index) => {
+const highlightedSource = computed(() => highlight(props.file.data, props.highlightLanguage))
+const codeLines: Ref<{ line: string; matches: MatchInSingleFile[] }[]> = computed(() => {
+  const original = highlightedSource.value
+  // Highlight the original file so comments and strings keep their surrounding syntax.
+  const lines =
+    props.originalLines?.map((line) => (line === undefined ? '' : original[line - 1])) ?? original
+  return lines.map((line, index) => {
     const matches = props.matches.filter((m) => m.start <= index + 1 && index + 1 <= m.end)
     const baseCodeMatches = props.baseCodeMatches.filter(
       (m) => m.start <= index + 1 && index + 1 <= m.end
@@ -136,7 +142,7 @@ const codeLines: Ref<{ line: string; matches: MatchInSingleFile[] }[]> = compute
     matches.push(...baseCodeMatches)
     return { line, matches }
   })
-)
+})
 
 function matchSelected(match: Match) {
   emit('matchSelected', match)
@@ -167,6 +173,32 @@ function getSourceRect(lineNumber: number, revealRegion: boolean): DOMRect | und
   return target ?? line?.getLineRect()
 }
 
+function getVisibleSourceLine(viewport: DOMRect) {
+  const bounds = sourceScroller.value?.getBoundingClientRect()
+  if (
+    collapsed.value ||
+    !bounds ||
+    bounds.bottom <= viewport.top ||
+    bounds.top >= viewport.bottom
+  ) {
+    return undefined
+  }
+
+  const middle = (viewport.top + viewport.bottom) / 2
+  let closest: { line: number; top: number; distance: number } | undefined
+  for (const [index, row] of lineRefs.value.entries()) {
+    const line = props.originalLines ? props.originalLines[index] : index + 1
+    const rect = row.getLineRect()
+    if (!line || !rect || rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue
+    const distance = Math.abs((rect.top + rect.bottom) / 2 - middle)
+    if (!closest || distance < closest.distance) {
+      closest = { line, top: rect.top, distance }
+    }
+    if (rect.top >= middle) break
+  }
+  return closest
+}
+
 function isCollapsed(): boolean {
   return collapsed.value
 }
@@ -176,6 +208,7 @@ defineExpose({
   expand,
   isCollapsed,
   getSourceRect,
+  getVisibleSourceLine,
   fileName: computed(() => props.file.fileName)
 })
 
