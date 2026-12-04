@@ -1,4 +1,7 @@
 import { test, expect, Page } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+import JSZip from 'jszip'
+import type { ComparisonToken, ReportFormatMatch } from '@jplag/model'
 import { uploadFile } from './TestUtils'
 
 test('Test comparison table and comparsion view', async ({ page }) => {
@@ -146,3 +149,138 @@ test('Moving between paired chips keeps the source preview in place', async ({ p
   await page.getByRole('heading', { name: /Comparison:/ }).hover()
   await expect(marks).toHaveText(['package', 'package'])
 })
+
+test('A source highlight fills gaps between paired tokens and stops at an unpaired token', async ({
+  page
+}) => {
+  const archive = await JSZip.loadAsync(
+    await readFile(new URL('./assets/folderSingleRoot-report.jplag', import.meta.url))
+  )
+  const comparisonPath = 'comparisons/0-1.json'
+  const report: { matches: ReportFormatMatch[] } = JSON.parse(
+    await archive.file(comparisonPath)!.async('string')
+  )
+
+  // Place two tokens from one tile and an unpaired token on the same line.
+  const sourcePath = 'files/0/CliOptions.java'
+  const lines = (await archive.file(sourcePath)!.async('string')).split(/\r?\n/)
+  const tokenPath = 'tokens/0.json'
+  const tokens: ComparisonToken[] = JSON.parse(await archive.file(tokenPath)!.async('string'))
+  const sourceLines = [lines[0], lines[2], lines[4]]
+  const indentation = '    '
+  const gap = ' /* shared text */ '
+  const joined = indentation + sourceLines.slice(0, 2).join(gap) + ' ' + sourceLines[2]
+  for (const [index, source] of sourceLines.entries()) {
+    const startColumn = joined.indexOf(source) + 1
+    tokens[index].region = {
+      ...tokens[index].region!,
+      startLine: 1,
+      endLine: 1,
+      startColumn,
+      endColumn: startColumn + source.length
+    }
+  }
+  lines[0] = joined
+  lines[2] = lines[4] = ''
+  archive.file(sourcePath, lines.join('\n'))
+  archive.file(tokenPath, JSON.stringify(tokens))
+
+  const match = report.matches[0]
+  match.endInFirst = { line: 1, column: tokens[1].region!.endColumn - 1, tokenListIndex: 1 }
+  match.endInSecond = { line: 3, column: 6, tokenListIndex: 1 }
+  match.lengthOfFirst = match.lengthOfSecond = 2
+  match.tiles = [{ ...match.tiles![0], length: 2 }]
+  archive.file(comparisonPath, JSON.stringify(report))
+
+  await openComparisonArchive(page, archive)
+
+  const pane = page.getByRole('region', { name: 'Files of 0:' })
+  const strip = page.getByRole('region', { name: 'Match tokens' })
+  const line = pane.locator('pre').filter({ hasText: 'shared text' })
+  await line.click({ position: { x: 2, y: 5 } })
+  await expect(strip).toBeHidden()
+  await line.getByText(sourceLines[2], { exact: true }).click()
+  await expect(strip).toBeHidden()
+  await line.getByText(gap.trim(), { exact: true }).click()
+  await expect(strip).toBeVisible()
+})
+
+test('A source click selects the match whose reordered token is on that line', async ({ page }) => {
+  const archive = await JSZip.loadAsync(
+    await readFile(new URL('./assets/folderSingleRoot-report.jplag', import.meta.url))
+  )
+  const comparisonPath = 'comparisons/0-1.json'
+  const report: { matches: ReportFormatMatch[] } = JSON.parse(
+    await archive.file(comparisonPath)!.async('string')
+  )
+  const original = report.matches[0]
+  const tokenPath = 'tokens/0.json'
+  const tokens: ComparisonToken[] = JSON.parse(await archive.file(tokenPath)!.async('string'))
+
+  // The first match starts at the package and ends at the second import in source order.
+  // The first import lies inside that bounding range but belongs to the second match.
+  const firstImport = tokens[1].region!
+  const secondImport = tokens[2].region!
+  tokens[1].region = secondImport
+  tokens[2].region = firstImport
+  archive.file(tokenPath, JSON.stringify(tokens))
+  report.matches = [
+    {
+      ...original,
+      endInFirst: {
+        line: secondImport.endLine,
+        column: secondImport.endColumn - 1,
+        tokenListIndex: 1
+      },
+      endInSecond: { line: 3, column: 6, tokenListIndex: 1 },
+      lengthOfFirst: 2,
+      lengthOfSecond: 2,
+      tiles: [{ startOfFirst: 0, startOfSecond: 0, length: 2 }]
+    },
+    {
+      ...original,
+      startInFirst: { line: firstImport.startLine, column: 0, tokenListIndex: 2 },
+      endInFirst: {
+        line: firstImport.endLine,
+        column: firstImport.endColumn - 1,
+        tokenListIndex: 2
+      },
+      startInSecond: { line: 4, column: 0, tokenListIndex: 2 },
+      endInSecond: { line: 4, column: 6, tokenListIndex: 2 },
+      lengthOfFirst: 1,
+      lengthOfSecond: 1,
+      tiles: [{ startOfFirst: 2, startOfSecond: 2, length: 1 }]
+    }
+  ]
+  archive.file(comparisonPath, JSON.stringify(report))
+
+  // The opposite pane has a legacy range but no display region for that import.
+  const secondTokenPath = 'tokens/1.json'
+  const secondTokens: ComparisonToken[] = JSON.parse(
+    await archive.file(secondTokenPath)!.async('string')
+  )
+  secondTokens[2].region = null
+  archive.file(secondTokenPath, JSON.stringify(secondTokens))
+  await openComparisonArchive(page, archive)
+
+  const firstPane = page.getByRole('region', { name: 'Files of 0:' })
+  const strip = page.getByRole('region', { name: 'Match tokens' })
+  const firstImportLine = firstPane.locator('pre').filter({ hasText: 'import java.io.File;' })
+  await firstImportLine.getByText('import', { exact: true }).click()
+  await expect(strip.getByRole('button', { name: /^J_IMPORT,/ }).first()).toBeVisible()
+  await expect(strip.getByRole('button', { name: /^J_PACKAGE,/ })).toHaveCount(0)
+
+  await strip.getByRole('button', { name: 'Close match tokens' }).click()
+  const secondPane = page.getByRole('region', { name: 'Files of 1:' })
+  const secondImportLine = secondPane.locator('pre').filter({ hasText: 'SECTION_KEY_OPTION_LIST;' })
+  await secondImportLine.getByText('import', { exact: true }).click()
+  await expect(strip).toBeVisible()
+})
+
+async function openComparisonArchive(page: Page, archive: JSZip) {
+  const body = await archive.generateAsync({ type: 'nodebuffer' })
+  await page.route('**/results.jplag', (route) =>
+    route.fulfill({ body, contentType: 'application/zip' })
+  )
+  await page.goto('/comparison/0/1')
+}

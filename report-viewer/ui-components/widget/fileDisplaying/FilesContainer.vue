@@ -61,7 +61,9 @@
           :key="file.fileName"
           ref="codePanels"
           :file="file"
-          :matches="matchesPerFile[file.fileName]"
+          :matches="
+            sourceMatches ? (sourceMatches.get(file.fileName) ?? []) : matchesPerFile[file.fileName]
+          "
           :highlight-language="highlightLanguage"
           :source-region="sourceRegion?.file === file.fileName ? sourceRegion : undefined"
           class="mt-1 first:mt-0"
@@ -107,6 +109,7 @@ const props = defineProps({
     type: Map<string, MatchInSingleFile[]>,
     required: true
   },
+  sourceMatches: { type: Map<string, MatchInSingleFile[]>, default: undefined },
   /**
    * Name of the owner of the files.
    */
@@ -139,7 +142,6 @@ const props = defineProps({
 
 const emit = defineEmits(['matchSelected', 'filesMoved', 'openNormalization'])
 const headingId = useId()
-
 const matchesPerFile = computed(() => {
   const matches: Record<string, MatchInSingleFile[]> = {}
   for (const file of props.files) {

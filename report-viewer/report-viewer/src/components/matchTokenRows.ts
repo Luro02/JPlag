@@ -1,4 +1,5 @@
 import type { ComparisonToken, Match } from '@jplag/model'
+import { getValidatedTiles } from './matchTiles'
 
 export type MatchTokenRow = [first?: ComparisonToken, second?: ComparisonToken]
 
@@ -8,42 +9,12 @@ export function getMatchTokenRows(
   firstTokens: ComparisonToken[],
   secondTokens: ComparisonToken[]
 ): MatchTokenRow[] | undefined {
-  const { tiles } = match
-  if (!Array.isArray(tiles) || !tiles.length) return undefined
-
-  const firstStart = match.startInFirst.tokenListIndex
-  const secondStart = match.startInSecond.tokenListIndex
-  const firstEnd = match.endInFirst.tokenListIndex + 1
-  const secondEnd = match.endInSecond.tokenListIndex + 1
-  if (
-    !isTokenRange(firstTokens, firstStart, firstEnd, match.lengthOfFirst) ||
-    !isTokenRange(secondTokens, secondStart, secondEnd, match.lengthOfSecond)
-  )
-    return undefined
-
-  let first = firstStart
-  let second = secondStart
-  for (const tile of tiles) {
-    if (!tile) return undefined
-    const { startOfFirst, startOfSecond, length } = tile
-    if (
-      !Number.isSafeInteger(length) ||
-      length < 1 ||
-      !Number.isSafeInteger(startOfFirst) ||
-      startOfFirst < first ||
-      !Number.isSafeInteger(startOfSecond) ||
-      startOfSecond < second
-    )
-      return undefined
-
-    first = startOfFirst + length
-    second = startOfSecond + length
-    if (first > firstEnd || second > secondEnd) return undefined
-  }
+  const tiles = getValidatedTiles(match, firstTokens, secondTokens)
+  if (!tiles) return undefined
 
   const rows: MatchTokenRow[] = []
-  first = firstStart
-  second = secondStart
+  let first = match.startInFirst.tokenListIndex
+  let second = match.startInSecond.tokenListIndex
 
   function addUnpaired(firstLimit: number, secondLimit: number) {
     // Give each unmatched token its own row, even when both sides have a gap here.
@@ -57,23 +28,6 @@ export function getMatchTokenRows(
       rows.push([firstTokens[first++], secondTokens[second++]])
     }
   }
-  addUnpaired(firstEnd, secondEnd)
+  addUnpaired(match.endInFirst.tokenListIndex + 1, match.endInSecond.tokenListIndex + 1)
   return rows
-}
-
-function isTokenRange(tokens: ComparisonToken[], start: number, end: number, length: number) {
-  if (
-    !Number.isSafeInteger(start) ||
-    !Number.isSafeInteger(end) ||
-    start < 0 ||
-    start >= end ||
-    end > tokens.length ||
-    end - start !== length
-  )
-    return false
-
-  for (let index = start; index < end; index++) {
-    if (tokens[index]?.index !== index) return false
-  }
-  return true
 }
