@@ -20,7 +20,7 @@ test('inspects optional normalization streams and restores the ordinary comparis
   await page.goto('/comparison/A/C')
   const comparisonHeading = page.getByRole('heading', { name: /Comparison:\s*A\s*-\s*C/ })
   await expect(comparisonHeading).toBeVisible()
-  await expect(page.getByRole('button', { name: /^Normalization:/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^View normalization for / })).toHaveCount(0)
 
   const archive = await JSZip.loadAsync(reportBuffer)
   const sourceEntry = Object.values(archive.files).find(
@@ -58,7 +58,7 @@ test('inspects optional normalization streams and restores the ordinary comparis
       index: 1,
       type: 'FILE_END',
       region: null,
-      correspondenceKey: null,
+      correspondenceKey: 1,
       transformations: [],
       fileEnd: true
     },
@@ -82,10 +82,14 @@ test('inspects optional normalization streams and restores the ordinary comparis
   reportBuffer = await archive.generateAsync({ type: 'nodebuffer' })
   await page.reload()
   await expect(comparisonHeading).toBeVisible()
-  await page.getByRole('button', { name: 'Normalization: A', exact: true }).click()
+  const historyButton = page.getByRole('button', { name: 'View normalization for A' })
+  await expect(page.getByRole('button', { name: 'View normalization for C' })).toHaveCount(0)
+  await historyButton.press('Enter')
 
   const inspector = page.getByRole('region', { name: 'Normalization inspector', exact: true })
   await expect(inspector).toBeVisible()
+  const back = inspector.getByRole('button', { name: 'Back to comparison' })
+  await expect(back).toBeFocused()
 
   await expect(inspector.getByRole('button', { name: /FILE_END/ })).toHaveCount(0)
   await inspector.getByRole('button', { name: 'Left token 2: TOKEN_2', exact: true }).click()
@@ -130,8 +134,8 @@ test('inspects optional normalization streams and restores the ordinary comparis
   await expect(inspector.locator('button[aria-pressed="true"]')).toHaveCount(0)
   await expect(selectedSource).toHaveCount(0)
 
-  await page.getByRole('button', { name: 'Matches', exact: true }).click()
+  await back.click()
   await expect(inspector).toHaveCount(0)
   await expect(comparisonHeading).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Normalization: A', exact: true })).toBeVisible()
+  await expect(historyButton).toBeFocused()
 })

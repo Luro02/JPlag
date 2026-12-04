@@ -115,3 +115,34 @@ test('A match opens token inspection with keyboard navigation back to the source
   await expect(strip).toBeHidden()
   await expect(match).toBeFocused()
 })
+
+test('Moving between paired chips keeps the source preview in place', async ({ page }) => {
+  await uploadFile('folderSingleRoot-report.jplag', page)
+  await page.getByText(/1(?:01|10)/).click()
+  await page
+    .getByRole('button', { name: /\.java - .*\.java/ })
+    .first()
+    .click()
+
+  const strip = page.getByRole('region', { name: 'Match tokens' })
+  await strip
+    .getByRole('button', { name: /^J_PACKAGE,/ })
+    .first()
+    .click()
+  const importPair = strip
+    .getByRole('row')
+    .filter({ has: page.getByRole('button', { name: /^J_IMPORT,/ }) })
+    .first()
+  const first = importPair.getByRole('button').first()
+  const counterpart = importPair.getByRole('button').last()
+  await first.hover()
+  const marks = page.locator('mark.token-source-highlight')
+  await expect(marks).toHaveText(['import', 'import'])
+
+  const left = (await first.boundingBox())!
+  const right = (await counterpart.boundingBox())!
+  await page.mouse.move((left.x + left.width + right.x) / 2, left.y + left.height / 2)
+  await expect(marks).toHaveText(['import', 'import'])
+  await page.getByRole('heading', { name: /Comparison:/ }).hover()
+  await expect(marks).toHaveText(['package', 'package'])
+})
