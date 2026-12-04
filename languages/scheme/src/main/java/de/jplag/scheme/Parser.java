@@ -46,7 +46,8 @@ public class Parser {
      */
     public void add(TokenType type, de.jplag.scheme.Token token) {
         int length = token.endColumn - token.beginColumn + 1;
-        tokens.add(new Token(type, currentFile, token.beginLine, token.beginColumn, token.endLine, token.endColumn, length));
+        int exclusiveEndColumn = token.endColumn > 0 ? token.endColumn + 1 : token.endColumn;
+        tokens.add(new Token(type, currentFile, token.beginLine, token.beginColumn, token.endLine, exclusiveEndColumn, length));
     }
 
 }
