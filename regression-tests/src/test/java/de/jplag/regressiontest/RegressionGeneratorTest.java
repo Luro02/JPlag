@@ -34,7 +34,7 @@ import de.jplag.regressiontest.model.GoldStandard;
 import de.jplag.regressiontest.model.ResultDescription;
 import de.jplag.reporting.serialization.JacksonUtils;
 
-import com.fasterxml.jackson.databind.ObjectWriter;
+import tools.jackson.databind.ObjectWriter;
 
 /**
  * Test class for automatically generating the JSON file describing the expected results. To generate a result JSON,
