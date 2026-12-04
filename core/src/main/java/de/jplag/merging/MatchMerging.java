@@ -153,8 +153,10 @@ public class MatchMerging {
                 globalMatches.remove(upperMatch);
                 globalMatches.remove(lowerMatch);
                 int leftLength = upperMatch.lengthOfFirst() + tokensBetweenLeft + lowerMatch.lengthOfFirst();
-                int leftRight = upperMatch.lengthOfSecond() + tokensBetweenRight + lowerMatch.lengthOfSecond();
-                Match mergedMatch = new Match(upperMatch.startOfFirst(), upperMatch.startOfSecond(), leftLength, leftRight);
+                int rightLength = upperMatch.lengthOfSecond() + tokensBetweenRight + lowerMatch.lengthOfSecond();
+                List<Match.Tile> tiles = new ArrayList<>(upperMatch.tiles());
+                tiles.addAll(lowerMatch.tiles());
+                Match mergedMatch = new Match(upperMatch.startOfFirst(), upperMatch.startOfSecond(), leftLength, rightLength, tiles);
 
                 globalMatches.add(mergedMatch);
                 neighbors = updateNeighbors(neighbors, neighbors.get(i), mergedMatch);

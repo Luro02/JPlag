@@ -2,6 +2,8 @@ package de.jplag.reporting.reportobject.model;
 
 import java.util.List;
 
+import de.jplag.Match.Tile;
+
 /**
  * Represents a matched code segment between two files. Stores metadata about the matching code positions in both files.
  * @param firstFileName Name of the first file involved in the match
@@ -16,9 +18,11 @@ import java.util.List;
  * encounter order
  * @param transformationsInSecond Distinct transformation names associated with matched tokens in the second file, in
  * encounter order
+ * @param tiles exact token subsequences contained in the reported range
  */
 public record Match(String firstFileName, String secondFileName, CodePosition startInFirst, CodePosition endInFirst, CodePosition startInSecond,
-        CodePosition endInSecond, int lengthOfFirst, int lengthOfSecond, List<String> transformationsInFirst, List<String> transformationsInSecond) {
+        CodePosition endInSecond, int lengthOfFirst, int lengthOfSecond, List<String> transformationsInFirst, List<String> transformationsInSecond,
+        List<Tile> tiles) {
 
     /**
      * Creates a match without transformation metadata.
@@ -33,7 +37,7 @@ public record Match(String firstFileName, String secondFileName, CodePosition st
      */
     public Match(String firstFileName, String secondFileName, CodePosition startInFirst, CodePosition endInFirst, CodePosition startInSecond,
             CodePosition endInSecond, int lengthOfFirst, int lengthOfSecond) {
-        this(firstFileName, secondFileName, startInFirst, endInFirst, startInSecond, endInSecond, lengthOfFirst, lengthOfSecond, List.of(),
+        this(firstFileName, secondFileName, startInFirst, endInFirst, startInSecond, endInSecond, lengthOfFirst, lengthOfSecond, List.of(), List.of(),
                 List.of());
     }
 }

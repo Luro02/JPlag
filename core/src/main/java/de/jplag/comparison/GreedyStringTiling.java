@@ -158,7 +158,15 @@ public class GreedyStringTiling {
                 }
             }
         } while (maximumMatchLength != minimumMatchLength);
+        // Only retained matches need tile metadata. Candidate ranges can be rejected or superseded during tiling.
+        globalMatches.replaceAll(GreedyStringTiling::withExactTile);
+        ignoredMatches.replaceAll(GreedyStringTiling::withExactTile);
         return new JPlagComparison(leftSubmission, rightSubmission, globalMatches, ignoredMatches);
+    }
+
+    private static Match withExactTile(Match match) {
+        var tile = new Match.Tile(match.startOfFirst(), match.startOfSecond(), match.lengthOfFirst());
+        return new Match(match.startOfFirst(), match.startOfSecond(), match.lengthOfFirst(), match.lengthOfSecond(), List.of(tile));
     }
 
     /**

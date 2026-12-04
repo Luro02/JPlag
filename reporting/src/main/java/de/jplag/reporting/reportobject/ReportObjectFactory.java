@@ -7,13 +7,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,8 +25,11 @@ import de.jplag.JPlag;
 import de.jplag.JPlagComparison;
 import de.jplag.JPlagResult;
 import de.jplag.Language;
+import de.jplag.SharedTokenType;
 import de.jplag.Submission;
+import de.jplag.Token;
 import de.jplag.Version;
+import de.jplag.analysis.SourceRegion;
 import de.jplag.exceptions.FileException;
 import de.jplag.options.JPlagOptions;
 import de.jplag.reporting.jsonfactory.BaseCodeReportWriter;
@@ -102,8 +107,10 @@ public class ReportObjectFactory {
             logger.info("Start writing report...");
             buildSubmissionToIdMap(result);
 
-            Map<Path, Map<Path, String>> archivedFiles = copySubmissionFilesToReport(result);
-            writeNormalizationReport(result, archivedFiles);
+            Collection<Submission> submissions = getSubmissions(result.getComparisons(result.getOptions().maximumNumberOfComparisons()));
+            Map<Path, Map<Path, String>> archivedFiles = copySubmissionFilesToReport(submissions, result.getOptions().language());
+            writeTokenStreams(submissions, archivedFiles);
+            writeNormalizationReport(result, submissions, archivedFiles);
 
             writeComparisons(result);
 
@@ -113,7 +120,7 @@ public class ReportObjectFactory {
             writeCluster(result);
             writeSubmissionMappings();
 
-            writeSubmissionIndexFile(result);
+            writeSubmissionIndexFile(submissions);
             writeReadMeFile();
             writeOptionsFiles(result.getOptions());
             writeBaseCodeReport(result);
@@ -127,12 +134,9 @@ public class ReportObjectFactory {
         submissionToIdFunction = (Submission submission) -> submissionNameToIdMap.get(submission.getName());
     }
 
-    private Map<Path, Map<Path, String>> copySubmissionFilesToReport(JPlagResult result) throws FileException {
+    private Map<Path, Map<Path, String>> copySubmissionFilesToReport(Collection<Submission> submissions, Language language) throws FileException {
         Map<Path, Map<Path, String>> archivedFiles = new HashMap<>();
         logger.info("Start to export results...");
-        List<JPlagComparison> comparisons = result.getComparisons(result.getOptions().maximumNumberOfComparisons());
-        Set<Submission> submissions = getSubmissions(comparisons);
-        Language language = result.getOptions().language();
         for (Submission submission : submissions) {
             Path submissionRoot = submission.getRoot().toAbsolutePath().normalize();
             for (Path file : submission.getFiles()) {
@@ -145,7 +149,7 @@ public class ReportObjectFactory {
                 } catch (IOException e) {
                     throw new FileException(e);
                 }
-                if (result.getNormalizationAnalysis().isPresent() && Files.isRegularFile(fileToCopy)) {
+                if (Files.isRegularFile(fileToCopy)) {
                     archivedFiles.computeIfAbsent(submissionRoot, _ -> new HashMap<>()).put(file.toAbsolutePath().normalize(), filePath.toString());
                 }
             }
@@ -157,14 +161,39 @@ public class ReportObjectFactory {
         return language.useViewFiles() ? PathUtils.appendSuffix(file, language.viewFileExtension()) : file;
     }
 
+    private void writeTokenStreams(Collection<? extends Submission> submissions, Map<Path, Map<Path, String>> archivedFiles) {
+        for (Submission submission : submissions) {
+            Path root = submission.getRoot().toAbsolutePath().normalize();
+            Map<Path, String> files = archivedFiles.getOrDefault(root, Map.of());
+            List<Token> tokens = submission.getTokenList();
+            var data = IntStream.range(0, tokens.size()).mapToObj(index -> {
+                Token token = tokens.get(index);
+                boolean fileEnd = token.getType() == SharedTokenType.FILE_END;
+                var source = fileEnd ? null : SourceRegion.from(token).orElse(null);
+                String archivedPath = source == null ? null : files.get(source.file());
+                TokenRegion region = archivedPath == null ? null
+                        : new TokenRegion(archivedPath, source.startLine(), source.startColumn(), source.endLine(), source.endColumn());
+                String type = token.getType() instanceof Enum<?> value ? value.name() : token.getType().getDescription();
+                return new ReportToken(index, type, region, fileEnd);
+            }).toList();
+            resultWriter.addJsonEntry(data, RelativePath.of("tokens", submissionToIdFunction.apply(submission) + ".json"));
+        }
+    }
+
+    private record ReportToken(int index, String type, TokenRegion region, boolean fileEnd) {
+    }
+
+    private record TokenRegion(String file, int startLine, int startColumn, int endLine, int endColumn) {
+    }
+
     private void writeComparisons(JPlagResult result) {
         ComparisonReportWriter comparisonReportWriter = new ComparisonReportWriter(submissionToIdFunction, this.resultWriter);
         submissionNameToNameToComparisonFileName = comparisonReportWriter.writeComparisonReports(result);
     }
 
-    private void writeNormalizationReport(JPlagResult result, Map<Path, Map<Path, String>> archivedFiles) {
+    private void writeNormalizationReport(JPlagResult result, Collection<? extends Submission> submissions,
+            Map<Path, Map<Path, String>> archivedFiles) {
         result.getNormalizationAnalysis().ifPresent(analysis -> {
-            Set<Submission> submissions = getSubmissions(result.getComparisons(result.getOptions().maximumNumberOfComparisons()));
             Map<Path, String> submissionIds = new HashMap<>();
             for (Submission submission : submissions) {
                 Path submissionRoot = submission.getRoot().toAbsolutePath().normalize();
@@ -214,9 +243,7 @@ public class ReportObjectFactory {
         this.resultWriter.writeStringEntry(String.join(System.lineSeparator(), README_CONTENT), README_FILE_NAME);
     }
 
-    private void writeSubmissionIndexFile(JPlagResult result) {
-        List<JPlagComparison> comparisons = result.getComparisons(result.getOptions().maximumNumberOfComparisons());
-        Set<Submission> submissions = getSubmissions(comparisons);
+    private void writeSubmissionIndexFile(Collection<Submission> submissions) {
         SubmissionFileIndex fileIndex = new SubmissionFileIndex(new HashMap<>());
 
         List<Map<String, Map<String, SubmissionFile>>> submissionTokenCountList = submissions.stream().parallel().map(submission -> {
@@ -241,11 +268,37 @@ public class ReportObjectFactory {
         resultWriter.addJsonEntry(new ReportInformation(secondaryMetrics), REPORT_INFORMATION_FILE_NAME);
     }
 
-    private Set<Submission> getSubmissions(List<JPlagComparison> comparisons) {
-        Set<Submission> submissions = comparisons.stream().map(JPlagComparison::firstSubmission).collect(Collectors.toSet());
-        Set<Submission> secondSubmissions = comparisons.stream().map(JPlagComparison::secondSubmission).collect(Collectors.toSet());
-        submissions.addAll(secondSubmissions);
-        return submissions;
+    private Collection<Submission> getSubmissions(List<JPlagComparison> comparisons) {
+        Map<String, Submission> submissions = new HashMap<>();
+        for (JPlagComparison comparison : comparisons) {
+            for (Submission submission : List.of(comparison.firstSubmission(), comparison.secondSubmission())) {
+                Submission previous = submissions.putIfAbsent(submissionToIdFunction.apply(submission), submission);
+                if (previous != null && previous != submission && !sameTokenStream(previous.getTokenList(), submission.getTokenList())) {
+                    throw new IllegalStateException("Different comparison token streams for submission " + submission.getName());
+                }
+            }
+        }
+        return submissions.values();
+    }
+
+    private static boolean sameTokenStream(List<? extends Token> first, List<? extends Token> second) {
+        if (first == second) {
+            return true;
+        }
+        if (first.size() != second.size()) {
+            return false;
+        }
+        for (int index = 0; index < first.size(); index++) {
+            Token left = first.get(index);
+            Token right = second.get(index);
+            // Some token classes compare only their types. The archive also uses their source positions.
+            if (left != right && (!left.getType().equals(right.getType()) || !Objects.equals(left.getFile(), right.getFile())
+                    || left.getStartLine() != right.getStartLine() || left.getStartColumn() != right.getStartColumn()
+                    || left.getEndLine() != right.getEndLine() || left.getEndColumn() != right.getEndColumn())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private String getDate() {
