@@ -26,7 +26,7 @@ public final class NormalizationAnalysis {
         JPlagResult result = JPlag.runConfiguration(configure(language, options, selection, true));
         var configuration = new Configuration("configuration-1", "Fully normalized", selection.stream().map(Normalization::name).toList(), true);
         var reporting = NormalizationSnapshot.capture(configuration, result.getSubmissions());
-        result.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, reporting), reporting));
+        result.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, reporting)));
         return result;
     }
 

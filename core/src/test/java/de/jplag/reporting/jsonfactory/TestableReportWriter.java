@@ -22,6 +22,13 @@ class TestableReportWriter extends DummyResultWriter {
         jsonEntries.put(path, jsonContent);
     }
 
+    @Override
+    public void writeStringEntry(String entry, Path path) {
+        if (path.toString().endsWith(".json")) {
+            jsonEntries.put(path, entry);
+        }
+    }
+
     public Object getJsonEntry(Path path) {
         return jsonEntries.get(path);
     }

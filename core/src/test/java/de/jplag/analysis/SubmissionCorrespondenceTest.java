@@ -41,12 +41,11 @@ class SubmissionCorrespondenceTest {
         var firstStreams = snapshot.submissions().get(FIRST_ROOT).streams();
         assertEquals(snapshot.configurations().stream().map(NormalizationSnapshot.Configuration::id).toList(),
                 List.copyOf(firstStreams.sequencedKeySet()));
-        assertNotNull(firstStreams.sequencedValues().getFirst().getFirst().correspondenceKey());
-        assertEquals(firstStreams.sequencedValues().getFirst().getFirst().correspondenceKey(),
-                firstStreams.sequencedValues().getLast().get(1).correspondenceKey());
+        assertNotNull(firstStreams.sequencedValues().getFirst().getFirst().identity());
+        assertEquals(firstStreams.sequencedValues().getFirst().getFirst().identity(), firstStreams.sequencedValues().getLast().get(1).identity());
         var secondStreams = snapshot.submissions().get(SECOND_ROOT).streams();
-        assertEquals(secondStreams.sequencedValues().getFirst().getFirst().correspondenceKey(),
-                secondStreams.sequencedValues().getLast().getFirst().correspondenceKey());
+        assertEquals(secondStreams.sequencedValues().getFirst().getFirst().identity(),
+                secondStreams.sequencedValues().getLast().getFirst().identity());
     }
 
     @Test
@@ -65,9 +64,8 @@ class SubmissionCorrespondenceTest {
         assertEquals(List.of(configurations.getFirst().id(), configurations.get(1).id()), List.copyOf(firstStreams.sequencedKeySet()));
         assertEquals(List.of(configurations.getFirst().id(), configurations.getLast().id()), List.copyOf(secondStreams.sequencedKeySet()));
         assertEquals(List.of(configurations.get(1).id(), configurations.getLast().id()), List.copyOf(thirdStreams.sequencedKeySet()));
-        assertNotNull(thirdStreams.sequencedValues().getFirst().getFirst().correspondenceKey());
-        assertEquals(thirdStreams.sequencedValues().getFirst().getFirst().correspondenceKey(),
-                thirdStreams.sequencedValues().getLast().getFirst().correspondenceKey());
+        assertNotNull(thirdStreams.sequencedValues().getFirst().getFirst().identity());
+        assertEquals(thirdStreams.sequencedValues().getFirst().getFirst().identity(), thirdStreams.sequencedValues().getLast().getFirst().identity());
     }
 
     @Test
@@ -84,9 +82,9 @@ class SubmissionCorrespondenceTest {
 
         assertEquals(originalTokens.stream().map(token -> SourceRegion.from(token).orElseThrow()).toList(),
                 original.stream().map(NormalizationSnapshot.TokenData::region).toList());
-        assertNotNull(original.getFirst().correspondenceKey());
-        assertEquals(original.getFirst().correspondenceKey(), updated.get(1).correspondenceKey());
-        assertEquals(original.get(1).correspondenceKey(), updated.getFirst().correspondenceKey());
+        assertNotNull(original.getFirst().identity());
+        assertEquals(original.getFirst().identity(), updated.get(1).identity());
+        assertEquals(original.get(1).identity(), updated.getFirst().identity());
     }
 
     @Test
@@ -102,7 +100,7 @@ class SubmissionCorrespondenceTest {
     }
 
     static NormalizationSnapshot snapshot(CapturedRun... runs) {
-        return NormalizationSnapshot.from(List.of(runs), runs[runs.length - 1]);
+        return NormalizationSnapshot.from(List.of(runs));
     }
 
     static CapturedRun run(int index, Submission... validSubmissions) {

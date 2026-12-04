@@ -35,11 +35,11 @@ class NormalizationSnapshotTest {
         var original = streams.getFirst();
         var changed = streams.getLast();
 
-        assertNotNull(original.getFirst().correspondenceKey());
-        assertNotNull(original.get(1).correspondenceKey());
-        assertEquals(original.getFirst().correspondenceKey(), changed.get(1).correspondenceKey());
-        assertEquals(original.get(1).correspondenceKey(), changed.getFirst().correspondenceKey());
-        assertNotEquals(original.getFirst().correspondenceKey(), original.get(1).correspondenceKey());
+        assertNotNull(original.getFirst().identity());
+        assertNotNull(original.get(1).identity());
+        assertEquals(original.getFirst().identity(), changed.get(1).identity());
+        assertEquals(original.get(1).identity(), changed.getFirst().identity());
+        assertNotEquals(original.getFirst().identity(), original.get(1).identity());
         assertEquals("call", changed.get(1).type());
         assertEquals(CALL, changed.get(1).region());
     }
@@ -59,8 +59,8 @@ class NormalizationSnapshotTest {
         var located = streams.getLast().getFirst();
 
         assertNull(unavailable.region());
-        assertNotNull(unavailable.correspondenceKey());
-        assertEquals(unavailable.correspondenceKey(), located.correspondenceKey());
+        assertNotNull(unavailable.identity());
+        assertEquals(unavailable.identity(), located.identity());
     }
 
     @Test
@@ -71,7 +71,7 @@ class NormalizationSnapshotTest {
 
         assertTrue(fileEnd.fileEnd());
         assertNull(fileEnd.region());
-        assertEquals(fileEnd.correspondenceKey(), result.getLast().getFirst().correspondenceKey());
+        assertEquals(fileEnd.identity(), result.getLast().getFirst().identity());
     }
 
     @Test
@@ -82,10 +82,10 @@ class NormalizationSnapshotTest {
         var added = streams.get(1).getFirst();
         var last = streams.getLast();
 
-        assertNotNull(added.correspondenceKey());
-        assertEquals(added.correspondenceKey(), last.getFirst().correspondenceKey());
-        assertEquals(baseline.correspondenceKey(), last.get(1).correspondenceKey());
-        assertNotEquals(baseline.correspondenceKey(), added.correspondenceKey());
+        assertNotNull(added.identity());
+        assertEquals(added.identity(), last.getFirst().identity());
+        assertEquals(baseline.identity(), last.get(1).identity());
+        assertNotEquals(baseline.identity(), added.identity());
     }
 
     @SafeVarargs
