@@ -31,8 +31,8 @@ import de.jplag.endtoend.model.ResultDescription;
 import de.jplag.exceptions.ExitException;
 import de.jplag.options.JPlagOptions;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.ObjectWriter;
+import tools.jackson.databind.ObjectWriter;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Test class for automatically generating the JSON file describing the expected results. To generate a result JSON,
@@ -47,7 +47,7 @@ class EndToEndGeneratorTest {
     @Test
     @DisplayName("Generator test to produce new expected E2E results if behavior of JPlag changes.")
     void generateResultJson() throws ExitException, IOException {
-        DataSet dataSet = new ObjectMapper()
+        DataSet dataSet = JsonMapper.builderWithJackson2Defaults().build()
                 .readValue(new File(TestDirectoryConstants.BASE_PATH_TO_DATA_SET_DESCRIPTORS.toFile(), DATA_SET + ".json"), DataSet.class);
         List<ResultDescription> resultDescriptions = new ArrayList<>();
 
@@ -82,7 +82,7 @@ class EndToEndGeneratorTest {
      * exceptions produced by failed orinterrupted I/O operations.
      */
     private static File writeJsonModelsToJsonFile(List<ResultDescription> resultDescriptions, DataSet dataSet) throws IOException {
-        ObjectWriter writer = new ObjectMapper().writer().withDefaultPrettyPrinter();
+        ObjectWriter writer = JsonMapper.builderWithJackson2Defaults().build().writer().withDefaultPrettyPrinter();
         File outputFile = dataSet.getResultFile();
 
         FileHelper.createDirectoryIfItDoesNotExist(outputFile.getParentFile());

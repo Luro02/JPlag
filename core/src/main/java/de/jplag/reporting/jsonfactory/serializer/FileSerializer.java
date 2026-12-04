@@ -1,14 +1,13 @@
 package de.jplag.reporting.jsonfactory.serializer;
 
 import java.io.File;
-import java.io.IOException;
 import java.io.Serial;
 
 import de.jplag.reporting.FilePathUtil;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.ser.std.StdSerializer;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ser.std.StdSerializer;
 
 /**
  * This class serializes Files for the JSON export using Jackson. It serializes files as paths relative to the execution
@@ -34,7 +33,7 @@ public class FileSerializer extends StdSerializer<File> {
     }
 
     @Override
-    public void serialize(File file, JsonGenerator generator, SerializerProvider provider) throws IOException {
+    public void serialize(File file, JsonGenerator generator, SerializationContext provider) {
         generator.writeString(FilePathUtil.forceRelativePath(file.toPath()).toString());
     }
 }

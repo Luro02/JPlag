@@ -13,7 +13,7 @@ import de.jplag.endtoend.helper.LanguageDeserializer;
 import de.jplag.endtoend.helper.UnzipManager;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /**
  * Represents a data set for the end-to-end test suite.

@@ -20,13 +20,14 @@ import de.jplag.exceptions.ExitException;
 import de.jplag.merging.MergingOptions;
 import de.jplag.reporting.reportobject.model.Version;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 class ReportObjectFactoryTest extends TestBase {
     private static final String BASECODE = "basecode";
     private static final String BASECODE_BASE = "basecode-base";
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = JsonMapper.builderWithJackson2Defaults().build();
 
     @Test
     void testVersionLoading() {

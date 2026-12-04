@@ -45,7 +45,8 @@ import de.jplag.exceptions.ExitException;
 import de.jplag.options.JPlagOptions;
 import de.jplag.options.SimilarityMetric;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Main test suite for end-to-end testing over all languages. The test suite aims to detect changes regarding the
@@ -53,6 +54,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * previous ones stored in the resource folder.
  */
 class EndToEndSuiteTest {
+    private static final JsonMapper MAPPER = JsonMapper.builderWithJackson2Defaults().build();
     private static final double EPSILON = 1E-6;
 
     /**
@@ -69,9 +71,9 @@ class EndToEndSuiteTest {
 
         Map<Language, List<DataSet>> dataSetsByLanguage = testDescriptorFiles.stream().map(testDescriptorFile -> {
             try {
-                return new ObjectMapper().readValue(testDescriptorFile, DataSet.class);
-            } catch (IOException e) {
-                throw new IllegalStateException("The test descriptor " + testDescriptorFile.getName() + " is invalid.");
+                return MAPPER.readValue(testDescriptorFile, DataSet.class);
+            } catch (JacksonException e) {
+                throw new IllegalStateException("The test descriptor " + testDescriptorFile.getName() + " is invalid.", e);
             }
         }).collect(Collectors.groupingBy(DataSet::language));
 
@@ -107,11 +109,11 @@ class EndToEndSuiteTest {
         List<DynamicContainer> testContainers = new LinkedList<>();
         Map<String, ResultDescription> results = new HashMap<>();
         try {
-            ResultDescription[] resultList = new ObjectMapper().readValue(dataSet.getResultFile(), ResultDescription[].class);
+            ResultDescription[] resultList = MAPPER.readValue(dataSet.getResultFile(), ResultDescription[].class);
             for (ResultDescription resultDescription : resultList) {
                 results.put(resultDescription.identifier(), resultDescription);
             }
-        } catch (IOException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Could not load expected values.", exception);
         }
 

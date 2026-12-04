@@ -15,14 +15,16 @@ import org.slf4j.LoggerFactory;
 
 import de.jplag.reporting.FilePathUtil;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Writes JPlag result data as a zip.
  */
 public class ZipWriter implements JPlagResultWriter {
     private static final Logger logger = LoggerFactory.getLogger(ZipWriter.class);
-    private static final ObjectMapper objectMapper = new ObjectMapper();
+    private static final ObjectMapper objectMapper = JsonMapper.builderWithJackson2Defaults().build();
 
     private static final String WRITE_JSON_ERROR = "Failed to write JSON entry %s";
     private static final String COPY_FILE_ERROR = "Failed to copy file (%s) to entry (%s)";
@@ -44,10 +46,11 @@ public class ZipWriter implements JPlagResultWriter {
     @Override
     public void addJsonEntry(Object jsonContent, Path path) {
         try {
+            byte[] json = objectMapper.writeValueAsBytes(jsonContent);
             this.file.putNextEntry(new ZipEntry(FilePathUtil.pathAsZipPath(path)));
-            this.file.write(objectMapper.writeValueAsBytes(jsonContent));
+            this.file.write(json);
             this.file.closeEntry();
-        } catch (IOException e) {
+        } catch (IOException | JacksonException e) {
             logger.error(String.format(WRITE_JSON_ERROR, path), e);
         }
     }

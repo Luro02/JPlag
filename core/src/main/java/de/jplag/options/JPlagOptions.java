@@ -23,8 +23,8 @@ import de.jplag.reporting.jsonfactory.serializer.FileSerializer;
 import de.jplag.reporting.jsonfactory.serializer.LanguageSerializer;
 import de.jplag.util.FileUtils;
 
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import io.soabase.recordbuilder.core.RecordBuilder;
+import tools.jackson.databind.annotation.JsonSerialize;
 
 /**
  * This record defines the options to configure {@link JPlag}.

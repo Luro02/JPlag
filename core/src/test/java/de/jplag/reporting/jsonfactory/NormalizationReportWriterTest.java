@@ -19,7 +19,6 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -47,11 +46,12 @@ import de.jplag.java.JavaLanguage;
 import de.jplag.options.JPlagOptions;
 import de.jplag.reporting.reportobject.ReportObjectFactory;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 class NormalizationReportWriterTest {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = JsonMapper.builderWithJackson2Defaults().build();
     private static final TokenType STATEMENT = () -> "statement description";
 
     /**
@@ -392,9 +392,9 @@ class NormalizationReportWriterTest {
         String baselineId = snapshot.configurations().get(0).id();
         String middleId = snapshot.configurations().get(1).id();
         String reportingId = snapshot.configurations().get(2).id();
-        assertEquals(List.of(baselineId, reportingId), firstData.get("streams").findValuesAsText("configurationId"));
-        assertEquals(List.of(baselineId, middleId, reportingId), secondData.get("streams").findValuesAsText("configurationId"));
-        assertEquals(List.of(middleId, reportingId), thirdData.get("streams").findValuesAsText("configurationId"));
+        assertEquals(List.of(baselineId, reportingId), firstData.get("streams").findValuesAsString("configurationId"));
+        assertEquals(List.of(baselineId, middleId, reportingId), secondData.get("streams").findValuesAsString("configurationId"));
+        assertEquals(List.of(middleId, reportingId), thirdData.get("streams").findValuesAsString("configurationId"));
         for (JsonNode data : List.of(firstData, secondData, thirdData)) {
             assertEquals(Set.of("streams"), fields(data));
             JsonNode key = data.get("streams").get(0).get("tokens").get(0).get("correspondenceKey");
@@ -528,8 +528,6 @@ class NormalizationReportWriterTest {
     }
 
     private Set<String> fields(JsonNode node) {
-        Set<String> fields = new LinkedHashSet<>();
-        node.fieldNames().forEachRemaining(fields::add);
-        return fields;
+        return Set.copyOf(node.propertyNames());
     }
 }

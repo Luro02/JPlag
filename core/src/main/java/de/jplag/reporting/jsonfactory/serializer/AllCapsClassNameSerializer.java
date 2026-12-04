@@ -1,11 +1,10 @@
 package de.jplag.reporting.jsonfactory.serializer;
 
-import java.io.IOException;
 import java.io.Serial;
 
-import com.fasterxml.jackson.core.JsonGenerator;
-import com.fasterxml.jackson.databind.SerializerProvider;
-import com.fasterxml.jackson.databind.ser.std.StdSerializer;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ser.std.StdSerializer;
 
 /**
  * This class serializes {@link Object}s for the JSON export using Jackson. It serializes objects as their class name in
@@ -32,7 +31,7 @@ public class AllCapsClassNameSerializer<T> extends StdSerializer<T> {
     }
 
     @Override
-    public void serialize(T t, JsonGenerator generator, SerializerProvider provider) throws IOException {
+    public void serialize(T t, JsonGenerator generator, SerializationContext provider) {
         String className = t.getClass().getSimpleName();
         className = className.replaceAll("([a-z])([A-Z])", "$1_$2");
         className = className.toUpperCase();

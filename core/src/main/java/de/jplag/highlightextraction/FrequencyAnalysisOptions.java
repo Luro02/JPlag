@@ -5,8 +5,8 @@ import de.jplag.highlightextraction.strategy.FrequencyStrategy;
 import de.jplag.highlightextraction.weighting.SigmoidWeighting;
 import de.jplag.reporting.jsonfactory.serializer.AllCapsClassNameSerializer;
 
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import io.soabase.recordbuilder.core.RecordBuilder;
+import tools.jackson.databind.annotation.JsonSerialize;
 
 /**
  * Options for Frequency Analysis.
