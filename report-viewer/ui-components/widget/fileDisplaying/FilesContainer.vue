@@ -9,14 +9,26 @@
         bounded ? 'flex-row flex-wrap items-center gap-x-2 max-md:gap-y-1' : 'flex-col gap-x-5'
       "
     >
-      <h3
-        :id="headingId"
-        class="grow text-left text-lg font-bold"
-        :class="{ 'max-md:text-sm': bounded }"
-      >
-        Files of
-        {{ fileOwnerDisplayName }}:
-      </h3>
+      <div class="flex grow items-center gap-2">
+        <h3
+          :id="headingId"
+          class="text-left text-lg font-bold"
+          :class="{ 'max-md:text-sm': bounded }"
+        >
+          Files of {{ fileOwnerDisplayName }}:
+        </h3>
+        <ButtonComponent
+          v-if="hasNormalizationAnalysis"
+          as="button"
+          type="button"
+          :aria-label="`View normalization for ${fileOwnerDisplayName}`"
+          title="View normalization"
+          class="shrink-0 print:hidden"
+          @click="(event: MouseEvent) => $emit('openNormalization', event)"
+        >
+          <FontAwesomeIcon :icon="faClockRotateLeft" aria-hidden="true" />
+        </ButtonComponent>
+      </div>
       <div
         class="flex items-center gap-x-1 text-gray-600 dark:text-gray-300"
         :class="{ 'max-md:text-xs': bounded }"
@@ -76,7 +88,7 @@ import { ContainerComponent, ScrollableComponent, ButtonComponent } from '../../
 import { VueDraggableNext } from 'vue-draggable-next'
 import { computed, nextTick, ref, useId, type PropType, type Ref } from 'vue'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faCompressAlt, faExpandAlt } from '@fortawesome/free-solid-svg-icons'
+import { faClockRotateLeft, faCompressAlt, faExpandAlt } from '@fortawesome/free-solid-svg-icons'
 import { FileSortingOptions } from './FileSortingOptions'
 import MetricIcon from '../MetricIcon.vue'
 
@@ -121,10 +133,11 @@ const props = defineProps({
     default: FileSortingOptions.ALPHABETICAL
   },
   sourceRegion: { type: Object as PropType<NormalizationRegion>, default: undefined },
-  bounded: { type: Boolean, default: false }
+  bounded: { type: Boolean, default: false },
+  hasNormalizationAnalysis: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['matchSelected', 'filesMoved'])
+const emit = defineEmits(['matchSelected', 'filesMoved', 'openNormalization'])
 const headingId = useId()
 
 const matchesPerFile = computed(() => {

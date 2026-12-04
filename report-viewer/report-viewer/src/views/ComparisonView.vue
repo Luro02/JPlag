@@ -85,31 +85,6 @@
           ></TextInformation
         >
       </div>
-      <nav
-        v-if="inspectableSubmissionIds.length"
-        aria-label="Comparison views"
-        class="my-2 flex flex-wrap gap-2 border-b pb-2 print:hidden"
-        :class="{ 'max-md:gap-1 max-md:text-xs': showTokenPanel }"
-      >
-        <button
-          type="button"
-          class="rounded border px-3 py-1 aria-pressed:bg-blue-100 dark:aria-pressed:bg-blue-900"
-          :aria-pressed="!inspectedSubmissionId"
-          @click="inspectedSubmissionId = null"
-        >
-          Matches
-        </button>
-        <button
-          v-for="submissionId in inspectableSubmissionIds"
-          :key="submissionId"
-          type="button"
-          class="rounded border px-3 py-1 aria-pressed:bg-blue-100 dark:aria-pressed:bg-blue-900"
-          :aria-pressed="inspectedSubmissionId === submissionId"
-          @click="inspectedSubmissionId = submissionId"
-        >
-          Normalization: {{ reportStore().getDisplayName(submissionId) }}
-        </button>
-      </nav>
       <div v-show="!inspectedSubmission">
         <MatchList
           ref="matchList"
@@ -139,7 +114,23 @@
       :files="reportStore().getSubmissionFiles(inspectedSubmissionId)"
       :language="reportStore().getCliOptions().language"
       class="col-span-full row-start-2 overflow-auto"
-    />
+    >
+      <template #navigation>
+        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h3 class="font-bold">
+            Normalization for {{ reportStore().getDisplayName(inspectedSubmissionId) }}
+          </h3>
+          <button
+            ref="closeInspectorButton"
+            type="button"
+            class="cursor-pointer rounded border px-2 py-1 text-sm hover:bg-gray-200 dark:hover:bg-gray-700"
+            @click="closeNormalizationInspector"
+          >
+            Back to comparison
+          </button>
+        </div>
+      </template>
+    </NormalizationInspector>
     <div ref="styleholder" class="col-span-0 row-span-0"></div>
     <FilesContainer
       v-show="!inspectedSubmission"
@@ -152,10 +143,14 @@
       :base-code-matches="firstBaseCodeMatches"
       :file-sorting="uiStore().fileSorting"
       :source-region="sourceRegions[0]"
-      :bounded="showTokenPanel"
+      :bounded="Boolean(tokenRows)"
+      :has-normalization-analysis="hasNormalizationAnalysis(comparison.firstSubmissionId)"
       class="col-start-1 row-start-2 flex flex-col overflow-hidden"
       @match-selected="(match) => showMatch(match, 'first')"
       @files-moved="filesMoved()"
+      @open-normalization="
+        (event) => openNormalizationInspector(comparison.firstSubmissionId, event)
+      "
     />
     <FilesContainer
       v-show="!inspectedSubmission"
@@ -168,14 +163,19 @@
       :base-code-matches="secondBaseCodeMatches"
       :file-sorting="uiStore().fileSorting"
       :source-region="sourceRegions[1]"
-      :bounded="showTokenPanel"
+      :bounded="Boolean(tokenRows)"
+      :has-normalization-analysis="hasNormalizationAnalysis(comparison.secondSubmissionId)"
       class="col-start-1 row-start-3 flex overflow-hidden md:row-start-2 print:col-start-2"
       :class="showTokenPanel ? 'md:col-start-3' : 'md:col-start-2'"
       @match-selected="(match) => showMatch(match, 'second')"
       @files-moved="filesMoved()"
+      @open-normalization="
+        (event) => openNormalizationInspector(comparison.secondSubmissionId, event)
+      "
     />
     <MatchTokenPanel
       v-if="tokenRows && activeMatch"
+      v-show="!inspectedSubmission"
       :key="comparison.allMatches.indexOf(activeMatch)"
       ref="tokenPanel"
       :match="activeMatch"
@@ -245,12 +245,9 @@ const comparison = computed(() =>
   reportStore().getComparison(props.firstSubmissionId, props.secondSubmissionId)
 )
 const normalizationAnalysis = computed(() => reportStore().getNormalizationAnalysis())
-const inspectableSubmissionIds = computed(() =>
-  [comparison.value.firstSubmissionId, comparison.value.secondSubmissionId].filter(
-    (id) => normalizationAnalysis.value?.submissions[id] !== undefined
-  )
-)
 const inspectedSubmissionId = ref<string | null>(null)
+const closeInspectorButton = ref<HTMLButtonElement>()
+let inspectorTrigger: HTMLElement | undefined
 const firstTokens = computed(() =>
   reportStore().getComparisonTokens(comparison.value.firstSubmissionId)
 )
@@ -261,13 +258,13 @@ const activeMatch = shallowRef<Match>()
 const sourceRegions = ref<[first?: NormalizationRegion, second?: NormalizationRegion]>([])
 const tokenRows = computed(() => {
   const match = activeMatch.value
-  if (inspectedSubmissionId.value || !match?.tiles?.length) return undefined
+  if (!match?.tiles?.length) return undefined
 
   const first = firstTokens.value
   const second = secondTokens.value
   return first && second ? getMatchTokenRows(match, first, second) : undefined
 })
-const showTokenPanel = computed(() => tokenRows.value !== undefined)
+const showTokenPanel = computed(() => !inspectedSubmissionId.value && tokenRows.value !== undefined)
 const inspectedSubmission = computed(() =>
   inspectedSubmissionId.value
     ? reportStore().getNormalizationSubmission(inspectedSubmissionId.value)
@@ -277,14 +274,32 @@ watch(
   () => [props.firstSubmissionId, props.secondSubmissionId],
   () => {
     inspectedSubmissionId.value = null
+    inspectorTrigger = undefined
     activeMatch.value = undefined
     sourceRegions.value = []
   }
 )
-watch(inspectedSubmissionId, () => {
-  activeMatch.value = undefined
-  sourceRegions.value = []
-})
+
+function hasNormalizationAnalysis(submissionId: string) {
+  return normalizationAnalysis.value?.submissions[submissionId] !== undefined
+}
+
+async function openNormalizationInspector(submissionId: string, event: MouseEvent) {
+  if (!(event.currentTarget instanceof HTMLElement)) return
+
+  inspectorTrigger = event.currentTarget
+  inspectedSubmissionId.value = submissionId
+  await nextTick()
+  closeInspectorButton.value?.focus()
+}
+
+async function closeNormalizationInspector() {
+  inspectedSubmissionId.value = null
+  const trigger = inspectorTrigger
+  inspectorTrigger = undefined
+  await nextTick()
+  trigger?.focus()
+}
 
 const firstBaseCodeMatches = computed(() =>
   reportStore().getBaseCodeReport(props.firstSubmissionId)

@@ -33,7 +33,7 @@ export function ambiguous(group: NormalizationGroup) {
 function indexTokens(stream: NormalizationStream) {
   const byKey = new Map<number, NormalizationToken[]>()
   for (const token of stream.tokens) {
-    if (token.fileEnd || token.correspondenceKey === null) continue
+    if (token.fileEnd) continue
     const group = byKey.get(token.correspondenceKey)
     if (group) group.push(token)
     else byKey.set(token.correspondenceKey, [token])
@@ -48,10 +48,7 @@ function unmatchedPositions(
   return stream.tokens
     .filter(
       (token) =>
-        !token.fileEnd &&
-        token.correspondenceKey !== null &&
-        token.region !== null &&
-        !otherTokens.has(token.correspondenceKey)
+        !token.fileEnd && token.region !== null && !otherTokens.has(token.correspondenceKey)
     )
     .map((token) => token.index)
 }

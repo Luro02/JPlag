@@ -56,7 +56,7 @@ function fixture() {
           { ...token(2), correspondenceKey: 0 },
           token(8),
           token(9, null),
-          { ...token(10, null), correspondenceKey: null, fileEnd: true }
+          { ...token(10, null), fileEnd: true }
         ]
       },
       {
@@ -408,18 +408,16 @@ describe('NormalizationInspector', () => {
     ).toEqual(['Left token 20: TYPE_20', 'Right token 31: TYPE_31'])
   })
 
-  it('keeps excluded tokens and groups with hidden counterparts neutral rather than unmatched', async () => {
+  it('keeps tokens with hidden counterparts neutral and hides file-end tokens', async () => {
     const props = fixture()
     props.submission.streams[0].tokens = [
-      { ...token(7), correspondenceKey: null },
       { ...token(8), correspondenceKey: 41 },
       { ...token(9), correspondenceKey: 42 },
       { ...token(11, null), correspondenceKey: 43 },
       token(12),
-      { ...token(13), correspondenceKey: null, fileEnd: true }
+      { ...token(13, null), fileEnd: true }
     ]
     props.submission.streams[1].tokens = [
-      { ...token(20), correspondenceKey: null },
       { ...token(21, null), correspondenceKey: 41 },
       { ...token(22), correspondenceKey: 42 },
       { ...token(23, null), correspondenceKey: 42 },
@@ -432,10 +430,8 @@ describe('NormalizationInspector', () => {
     expect(wrapper.findAll('.left-only-token').map((chip) => chip.text())).toEqual(['−TYPE_12◇'])
     expect(wrapper.findAll('.right-only-token').map((chip) => chip.text())).toEqual(['+TYPE_25◇'])
     expect(wrapper.find('[aria-label="Left token 13: TYPE_13"]').exists()).toBe(false)
-    for (const label of ['Left token 7: TYPE_7', 'Left token 9: TYPE_9']) {
-      await wrapper.get(`[aria-label="${label}"]`).trigger('click')
-      expect(wrapper.findAll('[aria-pressed="true"]')).toHaveLength(1)
-    }
+    await wrapper.get('[aria-label="Left token 9: TYPE_9"]').trigger('click')
+    expect(wrapper.findAll('[aria-pressed="true"]')).toHaveLength(1)
   })
 
   it('derives many-to-many groups in stream order regardless of differing display regions', () => {
