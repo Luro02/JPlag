@@ -3,29 +3,19 @@
   <div
     ref="lineRef"
     class="col-span-1 col-start-2 row-span-1 flex w-full cursor-default"
-    :class="{ 'cursor-pointer': matches.length > 0 }"
     :style="{
       gridRowStart: lineNumber
     }"
   >
-    <div
+    <pre class="code-font print-exact break-child bg-transparent! print:whitespace-pre-wrap"><span
       v-for="(part, index) in displayedParts"
       :key="index"
-      class="print-exact h-full last:flex-1"
-      :style="{
-        background:
-          part.match != undefined
-            ? getMatchColor(0.3, part.match.match.colorIndex)
-            : 'hsla(0, 0%, 0%, 0)'
-      }"
+      :class="{ 'cursor-pointer': part.match }"
+      :style="{ background: background(part.match) }"
       :title="transformationTitle(part.match)"
       @click="matchSelected(part.match)"
-    >
-      <pre
-        class="code-font print-exact break-child bg-transparent! print:whitespace-pre-wrap"
-        v-html="part.line"
-      ></pre>
-    </div>
+      v-html="part.line"
+    ></span></pre>
   </div>
 </template>
 
@@ -52,9 +42,11 @@ const props = defineProps({
   }
 })
 
-//console.debug(props.matches.map(match => match.match.colorIndex))
-
 const emit = defineEmits(['matchSelected'])
+
+function background(match?: MatchInSingleFile) {
+  return match ? getMatchColor(0.3, match.match.colorIndex) : undefined
+}
 
 function matchSelected(match?: MatchInSingleFile) {
   if (match) {
@@ -76,111 +68,122 @@ interface TextPart {
   line: string
   match?: MatchInSingleFile
 }
-let lineIndex = ref(0)
-let colIndex = ref(0)
 
-function computeTextParts() {
-  if (props.matches.length == 0) {
-    return [{ line: props.line }]
+const displayedParts = computed<TextPart[]>(() => {
+  const { line, lineNumber, sourceRegion, matches } = props
+  if (!matches.length && !sourceRegion) return [{ line }]
+
+  const template = document.createElement('template')
+  template.innerHTML = line
+  const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT)
+  const nodes: { text: Text; start: number; end: number }[] = []
+  let length = 0
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node as Text
+    nodes.push({ text, start: length, end: length + text.length })
+    length += text.length
+  }
+  if (!length) return [{ line: props.line }]
+
+  const source = template.content.textContent ?? ''
+  const firstCodeOffset = source.search(/\S/)
+  const expandTabs = matches.length > 0 && source.includes('\t')
+  const javaTabs = props.javaTabColumns && source.includes('\t')
+  const codePoints = props.codePointColumns ? Array.from(source) : undefined
+
+  function toOffset(column: number) {
+    const clamped = Math.max(0, column)
+    if (javaTabs) return javaSourceOffset(source, clamped)
+    if (codePoints) return codePoints.slice(0, clamped).join('').length
+    return Math.min(length, clamped)
   }
 
-  const sortedMatches = Array.from(props.matches)
-    .sort((a, b) => a.startColumn - b.startColumn)
-    .sort((a, b) => a.start - b.start)
-  let lineParts: {
-    start: number
-    end: number
-    match?: MatchInSingleFile
-  }[] = []
+  // Projected regions take precedence over range-based highlights such as base code.
+  let spans = matches
+    .map((match) => ({
+      match,
+      start: Math.max(
+        firstCodeOffset,
+        lineNumber === match.start ? toOffset(match.startColumn) : 0
+      ),
+      // The legacy renderer included the end column in its highlight.
+      end:
+        lineNumber === match.end
+          ? toOffset(match.endColumn + (match.displayRegion ? 0 : 1))
+          : length
+    }))
+    .filter(({ start, end }) => firstCodeOffset >= 0 && start < end)
+    .sort(
+      (a, b) =>
+        a.start - b.start ||
+        Number(Boolean(b.match.displayRegion)) - Number(Boolean(a.match.displayRegion))
+    )
 
-  if (sortedMatches[0].start == props.lineNumber && sortedMatches[0].startColumn > 0) {
-    const end = sortedMatches[0].startColumn - 1
-    lineParts.push({ start: 0, end: end })
+  // Legacy ranges can still color the line when no tile regions are available.
+  if (spans.length && spans.every(({ match }) => !match.displayRegion)) {
+    const starts = spans.filter(({ start }, index) => start !== spans[index - 1]?.start)
+    for (const [index, span] of starts.entries()) span.end = starts[index + 1]?.start ?? length
+    starts[0].start = firstCodeOffset
+    spans = starts
   }
 
-  const start = sortedMatches[0].start == props.lineNumber ? sortedMatches[0].startColumn : 0
-  const end =
-    sortedMatches[0].end == props.lineNumber ? sortedMatches[0].endColumn : props.line.length
-  lineParts.push({ start: start, end: end, match: sortedMatches[0] })
+  const previewStart =
+    sourceRegion?.startLine === lineNumber ? toOffset(sourceRegion.startColumn - 1) : 0
+  const previewEnd =
+    sourceRegion?.endLine === lineNumber ? toOffset(sourceRegion.endColumn - 1) : length
+  const boundaries = [
+    ...new Set([
+      0,
+      length,
+      previewStart,
+      previewEnd,
+      ...spans.flatMap(({ start, end }) => [start, end])
+    ])
+  ].sort((a, b) => a - b)
 
-  let matchIndex = 1
-  while (matchIndex < sortedMatches.length) {
-    const match = sortedMatches[matchIndex]
-    const prevMatchPart = lineParts[matchIndex - 1]
-    if (prevMatchPart.end + 1 < match.startColumn) {
-      const end = match.startColumn - 1
-      lineParts.push({ start: prevMatchPart.end + 1, end: end })
+  const segments: { start: number; end: number; match?: MatchInSingleFile; preview: boolean }[] = []
+  for (let i = 1; i < boundaries.length; i++) {
+    const start = boundaries[i - 1]
+    const end = boundaries[i]
+    const covering = spans.filter((span) => span.start <= start && end <= span.end)
+    const match = (covering.find((span) => span.match.displayRegion) ?? covering[0])?.match
+    const preview = sourceRegion !== undefined && previewStart <= start && end <= previewEnd
+    const previous = segments.at(-1)
+    if (previous && previous.match?.match === match?.match && previous.preview === preview) {
+      previous.end = end
+    } else {
+      segments.push({ start, end, match, preview })
     }
-    const end = match.end == props.lineNumber ? match.endColumn : props.line.length
-    lineParts.push({ start: match.startColumn, end: end, match })
-    matchIndex++
   }
 
-  if (lineParts[lineParts.length - 1].end < props.line.length) {
-    lineParts.push({ start: lineParts[lineParts.length - 1].end + 1, end: props.line.length })
-  }
+  return segments.map(({ start, end, match, preview }) => {
+    const first = nodes.find((node) => start < node.end)!
+    const last = nodes.find((node) => end <= node.end)!
+    const range = document.createRange()
+    range.setStart(first.text, start - first.start)
+    range.setEnd(last.text, end - last.start)
+    const fragment = range.cloneContents()
 
-  let textParts: TextPart[] = []
-  lineIndex.value = 0
-  colIndex.value = 0
-
-  for (const matchPart of lineParts) {
-    const line = getNextLinePartTillColumn(matchPart.end)
-    textParts.push({ line, match: matchPart.match })
-  }
-
-  return textParts
-}
-
-const textParts = computeTextParts()
-const expandTabs = computed(() => props.matches.length > 0 && props.line.includes('\t'))
-const ordinaryParts = computed(() =>
-  expandTabs.value
-    ? textParts.map((part) => ({ ...part, line: part.line.replaceAll('\t', '    ') }))
-    : textParts
-)
-
-const displayedParts = computed(() => {
-  const region = props.sourceRegion
-  if (!region) return ordinaryParts.value
-
-  let start = props.lineNumber === region.startLine ? region.startColumn - 1 : 0
-  let end = props.lineNumber === region.endLine ? region.endColumn - 1 : Infinity
-  if (props.javaTabColumns && props.line.includes('\t')) {
-    const template = document.createElement('template')
-    template.innerHTML = props.line
-    const source = template.content.textContent ?? ''
-    start = javaSourceOffset(source, start)
-    end = javaSourceOffset(source, end)
-  }
-
-  let offset = 0
-  return textParts.map((part) => {
-    const template = document.createElement('template')
-    // The line already contains escaped source and syntax spans. Count text, not markup.
-    template.innerHTML = part.line
-    const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT)
-    const nodes: Text[] = []
-    while (walker.nextNode()) nodes.push(walker.currentNode as Text)
-
-    for (const node of nodes) {
-      const codePoints = props.codePointColumns ? Array.from(node.data) : undefined
-      const length = codePoints?.length ?? node.data.length
-      const from = Math.max(0, start - offset)
-      const to = Math.min(length, end - offset)
-      offset += length
-      if (from >= to) continue
-
-      const slice = (begin: number, end?: number) =>
-        codePoints ? codePoints.slice(begin, end).join('') : node.data.slice(begin, end)
+    // A range inside one syntax span omits the enclosing span from the clone.
+    const ancestor = range.commonAncestorContainer
+    let wrapper = ancestor instanceof Element ? ancestor : ancestor.parentElement
+    let content: Node = fragment
+    while (wrapper) {
+      const syntax = wrapper.cloneNode(false)
+      syntax.appendChild(content)
+      content = syntax
+      wrapper = wrapper.parentElement
+    }
+    const output = document.createElement('template')
+    if (preview) {
       const mark = document.createElement('mark')
       mark.className = 'token-source-highlight'
-      mark.textContent = slice(from, to)
-      node.replaceWith(slice(0, from), mark, slice(to))
+      mark.appendChild(content)
+      content = mark
     }
-    // Expand tabs after placing the mark so one source tab still counts as one column.
-    const html = template.innerHTML
-    return { ...part, line: expandTabs.value ? html.replaceAll('\t', '    ') : html }
+    output.content.appendChild(content)
+    const html = output.innerHTML
+    return { line: expandTabs ? html.replaceAll('\t', '    ') : html, match }
   })
 })
 
@@ -195,34 +198,6 @@ function javaSourceOffset(source: string, column: number) {
   return offset
 }
 
-function getNextLinePartTillColumn(endCol: number) {
-  let part = ''
-  while (colIndex.value <= endCol && lineIndex.value < props.line.length) {
-    // spans from highlighting do not count as characters in the code
-    if (props.line[lineIndex.value] == '<') {
-      while (props.line[lineIndex.value] != '>') {
-        part += props.line[lineIndex.value]
-        lineIndex.value++
-      }
-      part += props.line[lineIndex.value]
-      lineIndex.value++
-    } else if (props.line[lineIndex.value] == '&') {
-      // html escape characters for e.g. <,>,&
-      while (props.line[lineIndex.value] != ';') {
-        part += props.line[lineIndex.value]
-        lineIndex.value++
-      }
-      part += props.line[lineIndex.value]
-      lineIndex.value++
-      colIndex.value++
-    } else {
-      part += props.line[lineIndex.value]
-      lineIndex.value++
-      colIndex.value++
-    }
-  }
-  return part
-}
 defineExpose({
   getLineRect: () => lineRef.value?.getBoundingClientRect(),
   getSourceMark: () => lineRef.value?.querySelector('mark.token-source-highlight')

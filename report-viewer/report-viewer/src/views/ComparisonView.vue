@@ -141,6 +141,7 @@
       ref="panel1"
       :files="comparison.filesOfFirstSubmission"
       :matches="comparison.matchesInFirstSubmission"
+      :source-matches="projectedSourceMatches?.[0]"
       :file-owner-display-name="reportStore().getDisplayName(comparison.firstSubmissionId)"
       :highlight-language="reportStore().getCliOptions().language"
       :base-code-matches="firstBaseCodeMatches"
@@ -161,6 +162,7 @@
       ref="panel2"
       :files="comparison.filesOfSecondSubmission"
       :matches="comparison.matchesInSecondSubmissions"
+      :source-matches="projectedSourceMatches?.[1]"
       :file-owner-display-name="reportStore().getDisplayName(comparison.secondSubmissionId)"
       :highlight-language="reportStore().getCliOptions().language"
       :base-code-matches="secondBaseCodeMatches"
@@ -233,6 +235,7 @@ import BackButton from '@/components/BackButton.vue'
 import NormalizationInspector from '@/components/NormalizationInspector.vue'
 import MatchTokenPanel from '@/components/MatchTokenPanel.vue'
 import { getMatchTokenRows } from '@/components/matchTokenRows'
+import { getMatchSourceRegions } from '@/components/matchSourceRegions'
 
 const props = defineProps({
   firstSubmissionId: {
@@ -258,6 +261,14 @@ const firstTokens = computed(() =>
 const secondTokens = computed(() =>
   reportStore().getComparisonTokens(comparison.value.secondSubmissionId)
 )
+const projectedSourceMatches = computed(() => {
+  const matches = comparison.value.allMatches
+  if (!matches.some((match) => match.tiles?.length)) return undefined
+
+  const first = firstTokens.value
+  const second = secondTokens.value
+  return first && second ? getMatchSourceRegions(matches, first, second) : undefined
+})
 const activeMatch = shallowRef<Match>()
 const sourceRegions = ref<[first?: NormalizationRegion, second?: NormalizationRegion]>([])
 const tokenRows = computed(() => {
