@@ -18,7 +18,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import de.jplag.analysis.delta.operators.Delete;
 import de.jplag.analysis.delta.operators.Edit;
+import de.jplag.analysis.delta.operators.Insert;
 import de.jplag.analysis.delta.operators.Move;
 import de.jplag.analysis.delta.operators.Replace;
 import de.jplag.analysis.delta.operators.Swap;
@@ -132,7 +134,19 @@ class SequenceDifferTest {
             var delta = differ.diff(items(source), items(target));
 
             assertFalse(delta.edits().stream().anyMatch(SequenceDifferTest::isReordering));
-            assertEquals(new ReplacementFootprint(removed, inserted), replacementFootprint(delta));
+            assertEquals(new EditFootprint(removed, inserted), editFootprint(delta));
+        }
+
+        @Test
+        void combinesAdjacentInsertionAndValueChangeIntoOneEdit() {
+            var before = items("A B C");
+            var after = items("A X B:1 C");
+
+            var delta = differ.diff(before, after);
+
+            assertStream(after, delta.apply(before), "Adjacent insertion and value change");
+            assertEquals(1, delta.edits().size());
+            assertEquals(new EditFootprint(1, 2), editFootprint(delta));
         }
 
         @Test
@@ -146,7 +160,7 @@ class SequenceDifferTest {
             var delta = differ.diff(before, List.copyOf(after));
 
             assertFalse(delta.edits().stream().anyMatch(SequenceDifferTest::isReordering));
-            assertEquals(new ReplacementFootprint(2, 2), replacementFootprint(delta));
+            assertEquals(new EditFootprint(2, 2), editFootprint(delta));
         }
 
         @ParameterizedTest
@@ -170,7 +184,7 @@ class SequenceDifferTest {
             var delta = differ.diff(items(MIXED_BEFORE), items(MIXED_AFTER));
 
             assertTrue(delta.edits().stream().anyMatch(SequenceDifferTest::isReordering));
-            assertEquals(new ReplacementFootprint(2, 2), replacementFootprint(delta));
+            assertEquals(new EditFootprint(2, 2), editFootprint(delta));
         }
 
         @ParameterizedTest
@@ -186,7 +200,7 @@ class SequenceDifferTest {
         void keepsUnchangedOccurrencesBetweenMatchingNeighbors(String source, String target) {
             var delta = differ.diff(items(source), items(target));
 
-            assertEquals(new ReplacementFootprint(2, 2), replacementFootprint(delta));
+            assertEquals(new EditFootprint(2, 2), editFootprint(delta));
         }
 
         @ParameterizedTest
@@ -225,16 +239,20 @@ class SequenceDifferTest {
         assertTrue(delta.edits().stream().allMatch(SequenceDifferTest::isReordering), () -> "Expected only reorder edits, got " + delta.edits());
     }
 
-    private static ReplacementFootprint replacementFootprint(Delta<Occurrence> delta) {
+    private static EditFootprint editFootprint(Delta<Occurrence> delta) {
         int removed = 0;
         int inserted = 0;
         for (var edit : delta.edits()) {
             if (edit instanceof Replace<?> replacement) {
                 removed += replacement.range().length();
                 inserted += replacement.replacement().size();
+            } else if (edit instanceof Delete<?> deletion) {
+                removed += deletion.range().length();
+            } else if (edit instanceof Insert<?> insertion) {
+                inserted += insertion.elements().size();
             }
         }
-        return new ReplacementFootprint(removed, inserted);
+        return new EditFootprint(removed, inserted);
     }
 
     private static List<Occurrence> items(String sequence) {
@@ -251,6 +269,6 @@ class SequenceDifferTest {
     private record Occurrence(String identity, int value) {
     }
 
-    private record ReplacementFootprint(int removed, int inserted) {
+    private record EditFootprint(int removed, int inserted) {
     }
 }

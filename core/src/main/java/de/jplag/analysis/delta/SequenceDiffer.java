@@ -21,228 +21,164 @@ import de.jplag.analysis.delta.operators.Swap;
 record SequenceDiffer<T, K>(Function<? super T, ? extends K> identity, BiPredicate<? super T, ? super T> equivalent) {
     Delta<T> diff(List<? extends T> before, List<? extends T> after) {
         int prefix = prefix(before, after);
-
-        // They are equal -> no changes
         if (prefix == before.size() && prefix == after.size()) {
             return new Delta<>(List.of());
         }
 
         int suffix = suffix(before, after, prefix);
-        int beforeEnd = before.size() - suffix;
-        int afterEnd = after.size() - suffix;
+        var source = new Range(prefix, before.size() - suffix);
+        var target = new Range(prefix, after.size() - suffix);
+        var matches = associate(before, after, source);
+        List<Edit<T>> edits = new ArrayList<>();
 
-        // This will associate tokens in the before stream with tokens in the after stream that have the same identity:
-        var correspondences = associate(before, after);
-        var range = new Range(prefix, beforeEnd);
+        boolean reordered = isReordered(matches);
+        if (reordered) {
+            deleteUnmatched(edits, source, matches);
+            matches.sort(Comparator.comparingInt(Correspondence::afterIndex));
+            reorder(edits, prefix, matches);
 
-        var relevant = correspondences.stream()
-                // Anything outside that range is guaranteed to be unchanged, therefore these associations are ignored
-                .filter(correspondence -> range.contains(correspondence.beforeIndex()))
-                //
-                .toList();
-
-        // Instead of only one token association, we will group sequential tokens together (the list is sorted by before
-        // indices)
-        var groups = groupAssociations(relevant);
-        // By sorting them, we can check if the associations have been swapped, e.g. a group moved to a different location
-        var afterOrder = groups.stream().sorted(Comparator.comparing(CorrespondenceGroup::after)).toList();
-
-        // If all associations are in the same order, we can consider the ranges between them as replacements:
-        if (groups.equals(afterOrder)) {
-            return replaceBetweenAnchors(new DeltaBuilder<>(), before, after, range, new Range(prefix, afterEnd), relevant);
+            // The edited source now contains only surviving tokens, in target order.
+            source = Range.withLength(prefix, matches.size());
         }
 
-        // If they are not in the same order, the process becomes more complicated.
-        //
-        // Operations are applied sequentially. And the indices of operations refer to the
-        // current token stream.
-        //
-        // To construct the `after` stream from `before`, the operations happen in three phases:
-        // 1. Delete all tokens from `before` that don't appear in `after`
-        // 2. Move tokens to the positions matching the after
-        // 3. Insert new elements at the positions they are supposed to be
-        var builder = new DeltaBuilder<T>()
-                //
-                .deleteUnmatched(range, groups)
-                //
-                .reorder(prefix, groups, afterOrder);
-
-        // This reproduces the stream after phases 1 and 2 have been applied:
-        var intermediate = builder.delta().apply(before);
-        // The group indices still refer to the original token stream, but they should refer to the
-        // indices of the intermediate stream, this is resolved here:
-        var aligned = realign(prefix, afterOrder);
-
-        // And for now we represent the insertions as replacements, for which we can reuse the `replaceBetweenAnchors`:
-        var intermediateRange = Range.withLength(prefix, aligned.size());
-        var afterRange = new Range(prefix, afterEnd);
-        return replaceBetweenAnchors(builder, intermediate, after, intermediateRange, afterRange, aligned);
+        replaceBetweenAnchors(edits, before, after, source, target, matches, reordered);
+        return new Delta<>(edits);
     }
 
-    private static List<Correspondence> realign(int prefix, Iterable<CorrespondenceGroup> groups) {
-        List<Correspondence> correspondences = new ArrayList<>();
-        int position = prefix;
+    private List<Correspondence> associate(List<? extends T> before, List<? extends T> after, Range source) {
+        var beforeById = indexByIdentity(before);
+        var afterById = indexByIdentity(after);
+        List<Correspondence> matches = new ArrayList<>();
 
-        for (var group : groups) {
-            for (int offset = 0; offset < group.before().length(); offset++) {
-                correspondences.add(new Correspondence(position, group.after().start() + offset));
-                position += 1;
+        for (var entry : beforeById.entrySet()) {
+            int beforeIndex = entry.getValue();
+            Integer afterIndex = afterById.get(entry.getKey());
+            if (source.contains(beforeIndex) && afterIndex != null) {
+                matches.add(new Correspondence(beforeIndex, afterIndex, matches.size()));
             }
         }
 
-        return correspondences;
+        return matches;
     }
 
-    private Delta<T> replaceBetweenAnchors(DeltaBuilder<T> builder, List<? extends T> before, List<? extends T> after, Range beforeRange,
-            Range afterRange, SequencedCollection<Correspondence> correspondences) {
-        int beforeEnd = beforeRange.end();
-        int afterEnd = afterRange.end();
+    private Map<K, Integer> indexByIdentity(List<? extends T> sequence) {
+        Map<K, Integer> indices = new LinkedHashMap<>();
+        int index = 0;
+        for (T element : sequence) {
+            K key = Objects.requireNonNull(identity.apply(element));
+            if (indices.putIfAbsent(key, index) != null) {
+                throw new IllegalStateException("Duplicate token identity: " + key);
+            }
+            index++;
+        }
+        return indices;
+    }
 
-        for (var correspondence : correspondences.reversed()) {
-            int source = correspondence.beforeIndex();
-            int target = correspondence.afterIndex();
+    private static boolean isReordered(List<Correspondence> matches) {
+        int previous = -1;
+        for (var match : matches) {
+            if (match.afterIndex() < previous) {
+                return true;
+            }
+            previous = match.afterIndex();
+        }
+        return false;
+    }
 
-            if (!same(before.get(source), after.get(target))) {
+    private static <T> void deleteUnmatched(List<Edit<T>> edits, Range source, List<Correspondence> matches) {
+        int end = source.end();
+        for (var match : matches.reversed()) {
+            addDeletion(edits, new Range(match.beforeIndex() + 1, end));
+            end = match.beforeIndex();
+        }
+        addDeletion(edits, new Range(source.start(), end));
+    }
+
+    private void replaceBetweenAnchors(List<Edit<T>> edits, List<? extends T> before, List<? extends T> after, Range source, Range target,
+            List<Correspondence> matches, boolean reordered) {
+        int sourceEnd = source.end();
+        int targetEnd = target.end();
+
+        // Work from right to left so each edit leaves the remaining coordinates valid.
+        for (int i = matches.size() - 1; i >= 0; i--) {
+            var match = matches.get(i);
+            if (!equivalent.test(before.get(match.beforeIndex()), after.get(match.afterIndex()))) {
                 continue;
             }
 
-            var sourceGap = new Range(source + 1, beforeEnd);
-            var targetGap = new Range(target + 1, afterEnd);
-
-            builder.replace(sourceGap, targetGap.subList(after));
-
-            beforeEnd = source;
-            afterEnd = target;
+            int sourceIndex = reordered ? source.start() + i : match.beforeIndex();
+            int targetIndex = match.afterIndex();
+            addReplacement(edits, new Range(sourceIndex + 1, sourceEnd), new Range(targetIndex + 1, targetEnd).subList(after));
+            sourceEnd = sourceIndex;
+            targetEnd = targetIndex;
         }
 
-        var sourceGap = new Range(beforeRange.start(), beforeEnd);
-        var targetGap = new Range(afterRange.start(), afterEnd);
-
-        builder.replace(sourceGap, targetGap.subList(after));
-
-        return builder.delta();
+        addReplacement(edits, new Range(source.start(), sourceEnd), new Range(target.start(), targetEnd).subList(after));
     }
 
-    private static final class DeltaBuilder<T> {
-        private final List<Edit<T>> edits;
-
-        private DeltaBuilder() {
-            this.edits = new ArrayList<>();
+    private static <T> void addReplacement(List<Edit<T>> edits, Range range, SequencedCollection<? extends T> replacement) {
+        if (replacement.isEmpty()) {
+            addDeletion(edits, range);
+        } else if (range.isEmpty()) {
+            edits.add(new Insert<>(range.start(), replacement));
+        } else {
+            edits.add(new Replace<>(range, replacement));
         }
+    }
 
-        private DeltaBuilder<T> replace(Range range, SequencedCollection<? extends T> replacement) {
-            if (range.isEmpty()) {
-                return this.insert(range.start(), replacement);
-            }
-
-            if (replacement.isEmpty()) {
-                return this.delete(range);
-            }
-
-            this.edits.add(new Replace<>(range, replacement));
-
-            return this;
+    private static <T> void addDeletion(List<? super Edit<T>> edits, Range range) {
+        if (!range.isEmpty()) {
+            edits.add(new Delete<>(range));
         }
+    }
 
-        private DeltaBuilder<T> insert(int position, SequencedCollection<? extends T> elements) {
-            if (!elements.isEmpty()) {
-                this.edits.add(new Insert<>(position, elements));
-            }
+    private static <T> void reorder(List<? super Edit<T>> edits, int prefix, List<Correspondence> targetOrder) {
+        var expectedOrder = groupConsecutiveMatches(targetOrder);
+        var current = new ArrayList<>(expectedOrder);
+        current.sort(Comparator.comparingInt(Group::beforeRank));
 
-            return this;
-        }
-
-        private DeltaBuilder<T> move(Range range, int destination) {
-            if (range.isEmpty() || range.start() == destination) {
-                return this;
-            }
-
-            this.edits.add(new Move<>(range, destination));
-
-            return this;
-        }
-
-        private DeltaBuilder<T> swap(Range left, Range right) {
-            this.edits.add(new Swap<>(left, right));
-
-            return this;
-        }
-
-        private DeltaBuilder<T> delete(Range range) {
-            if (!range.isEmpty()) {
-                this.edits.add(new Delete<>(range));
-            }
-
-            return this;
-        }
-
-        // This adds delete operations for tokens that have been deleted:
-        private DeltaBuilder<T> deleteUnmatched(Range range, SequencedCollection<CorrespondenceGroup> groups) {
-            int end = range.end();
-
-            for (var group : groups.reversed()) {
-                this.delete(new Range(group.before().end(), end));
-                end = group.before().start();
-            }
-
-            return this.delete(new Range(range.start(), end));
-        }
-
-        private DeltaBuilder<T> reorder(int prefix, List<CorrespondenceGroup> before, List<CorrespondenceGroup> after) {
-            var current = new ArrayList<>(before);
-            int position = prefix;
-
-            for (int i = 0; i < after.size(); i++) {
-                var expected = after.get(i);
-                var actual = current.get(i);
-
-                // The group did not move -> we don't have to add a move operation either
-                if (actual.equals(expected)) {
-                    position += expected.before().length();
-                    continue;
-                }
-
-                // actual and expected don't match -> the group has *move*d in the streams
-                //
-                // we now look at which index it originally was:
+        int position = prefix;
+        for (int i = 0; i < expectedOrder.size(); i++) {
+            var expected = expectedOrder.get(i);
+            var actual = current.get(i);
+            if (!actual.equals(expected)) {
                 int j = current.indexOf(expected);
 
-                // i and j identify the indices in the group list, but the operations operate on token ranges.
-                //
-                // The below starts from the current position, then we add the preceding groups lengths
-                // (number of tokens they encompass) onto the index to obtain the token stream position:
+                // Groups can have different lengths, so calculate the token offset in the current order.
                 int start = position;
                 for (int k = i; k < j; k++) {
-                    start += current.get(k).before().length();
+                    start += current.get(k).length();
                 }
 
-                var source = Range.withLength(start, expected.before().length());
-
-                // We now know that the current group at i should be at j, now what about the group at j?
-                //
-                // If that group wants to be at i, we would have a swap:
-                if (actual.equals(after.get(j))) {
-                    var destination = Range.withLength(position, actual.before().length());
-
-                    swap(destination, source);
-                    // operation has been recorded, so we can move it to the prefix:
+                var source = Range.withLength(start, expected.length());
+                if (actual.equals(expectedOrder.get(j))) {
+                    edits.add(new Swap<>(Range.withLength(position, actual.length()), source));
                     Collections.swap(current, i, j);
                 } else {
-                    // Otherwise it is a movement:
-                    move(source, position);
-                    // operation has been recorded, so we can move it to the prefix:
+                    edits.add(new Move<>(source, position));
                     current.add(i, current.remove(j));
                 }
-
-                position += expected.before().length();
             }
 
-            return this;
+            position += expected.length();
         }
+    }
 
-        private Delta<T> delta() {
-            return new Delta<>(this.edits);
+    private static List<Group> groupConsecutiveMatches(List<Correspondence> targetOrder) {
+        List<Group> groups = new ArrayList<>();
+        for (int start = 0; start < targetOrder.size();) {
+            int beforeRank = targetOrder.get(start).beforeRank();
+            int end = start + 1;
+
+            // Both orders count only surviving tokens, so unmatched tokens never split a group.
+            while (end < targetOrder.size() && targetOrder.get(end).beforeRank() == beforeRank + (end - start)) {
+                end++;
+            }
+
+            groups.add(new Group(beforeRank, end - start));
+            start = end;
         }
+        return groups;
     }
 
     private int prefix(List<? extends T> before, List<? extends T> after) {
@@ -266,77 +202,14 @@ record SequenceDiffer<T, K>(Function<? super T, ? extends K> identity, BiPredica
         return before.size() - beforeEnd;
     }
 
-    private boolean same(T left, T right) {
-        return equivalent.test(left, right);
-    }
-
     private boolean unchanged(T left, T right) {
-        return identity.apply(left).equals(identity.apply(right)) && same(left, right);
+        return identity.apply(left).equals(identity.apply(right)) && equivalent.test(left, right);
     }
 
-    private Map<K, Integer> correspondTokens(List<? extends T> sequence) {
-        Map<K, Integer> positions = new LinkedHashMap<>();
-
-        // Map the identity key to the index in the sequence
-        for (int i = 0; i < sequence.size(); i++) {
-            var key = Objects.requireNonNull(identity.apply(sequence.get(i)));
-            if (positions.putIfAbsent(key, i) != null) {
-                throw new IllegalStateException("Duplicate token identity: " + key);
-            }
-        }
-
-        return positions;
+    // The rank counts only matched tokens in the changed part of the source.
+    private record Correspondence(int beforeIndex, int afterIndex, int beforeRank) {
     }
 
-    private List<Correspondence> associate(List<? extends T> before, List<? extends T> after) {
-        var source = correspondTokens(before);
-        var target = correspondTokens(after);
-        List<Correspondence> correspondences = new ArrayList<>();
-
-        for (var entry : source.entrySet()) {
-            var sourcePositions = entry.getValue();
-            var targetPositions = target.get(entry.getKey());
-
-            // deleted tokens do not have a correspondence
-            if (targetPositions == null) {
-                continue;
-            }
-
-            correspondences.add(new Correspondence(sourcePositions, targetPositions));
-        }
-
-        return correspondences;
-    }
-
-    private static List<CorrespondenceGroup> groupAssociations(List<Correspondence> correspondences) {
-        List<CorrespondenceGroup> groups = new ArrayList<>();
-
-        for (int start = 0; start < correspondences.size();) {
-            // a group will contain at least one correspondence
-            int end = start + 1;
-
-            // The LinkedHashMap in associate guarantees that the list is sorted by before index of the correspondence
-            while (end < correspondences.size() && correspondences.get(end - 1).precedes(correspondences.get(end))) {
-                end += 1;
-            }
-
-            var first = correspondences.get(start);
-            int length = end - start;
-
-            groups.add(new CorrespondenceGroup(Range.withLength(first.beforeIndex(), length), Range.withLength(first.afterIndex(), length)));
-
-            start = end;
-        }
-
-        return groups;
-    }
-
-    private record Correspondence(int beforeIndex, int afterIndex) {
-        private boolean precedes(Correspondence other) {
-            return beforeIndex + 1 == other.beforeIndex() && afterIndex + 1 == other.afterIndex();
-        }
-    }
-
-    private record CorrespondenceGroup(Range before, Range after) {
+    private record Group(int beforeRank, int length) {
     }
 }
