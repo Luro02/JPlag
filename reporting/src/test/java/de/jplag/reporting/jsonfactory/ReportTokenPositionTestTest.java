@@ -71,6 +71,37 @@ class ReportTokenPositionTestTest {
         assertEquals("file.java", match.fileName());
     }
 
+    @Test
+    void comparisonRangesStayInTheirNamedFileForCrossFileMatches() {
+        Submission first = createMockSubmission("first", createCrossFileTokens());
+        Submission second = createMockSubmission("second", createPositionTokens());
+        Match crossFileMatch = new Match(0, 0, 4, 4);
+
+        var match = writeComparisonReport(first, second, crossFileMatch).matches().getFirst();
+
+        assertEquals("file.java", match.firstFileName());
+        assertEquals(new CodePosition(1, 0, 0), match.startInFirst());
+        assertEquals(new CodePosition(3, 1, 3), match.endInFirst());
+        assertEquals(crossFileMatch.tiles(), match.tiles());
+    }
+
+    @Test
+    void baseCodeRangesKeepCrossFileTokenRunsSeparate() {
+        Submission submission = createMockSubmission("first", createCrossFileTokens());
+        Submission baseCode = createMockSubmission("basecode", createPositionTokens());
+
+        List<BaseCodeMatch> matches = writeBaseCodeReport(submission, baseCode, new Match(0, 0, 4, 4));
+
+        assertEquals(List.of(new BaseCodeMatch("file.java", new CodePosition(1, 0, 0), new CodePosition(1, 1, 0), 1),
+                new BaseCodeMatch("other.java", new CodePosition(10, 0, 1), new CodePosition(12, 4, 2), 2),
+                new BaseCodeMatch("file.java", new CodePosition(3, 0, 3), new CodePosition(3, 1, 3), 1)), matches);
+    }
+
+    private List<Token> createCrossFileTokens() {
+        return List.of(createMockToken(1, 1, 1), createMockToken("other.java", 12, 3, 2), createMockToken("other.java", 10, 1, 1),
+                createMockToken(3, 1, 1));
+    }
+
     private List<Token> createPositionTokens() {
         return List.of(createMockToken(1, 1, 10), createMockToken(2, 1, 10), createMockToken(2, 3, 2), createMockToken(2, 10, 2));
     }

@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
@@ -34,7 +35,12 @@ final class ReportWriterTestSupport {
     }
 
     static Token createMockToken(int line, int column, int length) {
+        return createMockToken("file.java", line, column, length);
+    }
+
+    static Token createMockToken(String file, int line, int column, int length) {
         Token token = mock(Token.class);
+        when(token.getFile()).thenReturn(Path.of(file));
         when(token.getStartLine()).thenReturn(line);
         when(token.getStartColumn()).thenReturn(column);
         when(token.getEndLine()).thenReturn(line);
@@ -48,7 +54,7 @@ final class ReportWriterTestSupport {
         TestableReportWriter resultWriter = new TestableReportWriter();
         Map<String, Map<String, String>> comparisonReportOutput;
         try (MockedStatic<FilePathUtil> mockedFilePathUtil = Mockito.mockStatic(FilePathUtil.class)) {
-            mockedFilePathUtil.when(() -> FilePathUtil.getRelativeSubmissionPath(any(), any(), any())).thenReturn(RelativePath.of("file.java"));
+            mockRelativePaths(mockedFilePathUtil);
             comparisonReportOutput = new ComparisonReportWriter(Submission::getName, resultWriter).writeComparisonReports(result);
         }
         String fileName = comparisonReportOutput.get(firstSubmission.getName()).get(secondSubmission.getName());
@@ -62,10 +68,15 @@ final class ReportWriterTestSupport {
         JPlagResult result = createMockResult(comparison);
         TestableReportWriter resultWriter = new TestableReportWriter();
         try (MockedStatic<FilePathUtil> mockedFilePathUtil = Mockito.mockStatic(FilePathUtil.class)) {
-            mockedFilePathUtil.when(() -> FilePathUtil.getRelativeSubmissionPath(any(), any(), any())).thenReturn(RelativePath.of("file.java"));
+            mockRelativePaths(mockedFilePathUtil);
             new BaseCodeReportWriter(Submission::getName, resultWriter).writeBaseCodeReport(result);
         }
         return (List<BaseCodeMatch>) resultWriter.getJsonEntry(RelativePath.of("basecode", submission.getName() + ".json"));
+    }
+
+    private static void mockRelativePaths(MockedStatic<FilePathUtil> mockedFilePathUtil) {
+        mockedFilePathUtil.when(() -> FilePathUtil.getRelativeSubmissionPath(any(), any(), any()))
+                .thenAnswer(invocation -> RelativePath.of(invocation.<Path>getArgument(0)));
     }
 
     private static JPlagComparison createMockComparison(Submission firstSubmission, Submission secondSubmission, Match... matches) {
