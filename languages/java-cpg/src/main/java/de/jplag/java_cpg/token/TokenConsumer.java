@@ -1,6 +1,6 @@
 package de.jplag.java_cpg.token;
 
-import java.io.File;
+import java.nio.file.Path;
 
 import de.fraunhofer.aisec.cpg.graph.Name;
 import de.fraunhofer.aisec.cpg.graph.Node;
@@ -21,6 +21,6 @@ public interface TokenConsumer {
      * @param length length of the Token
      * @param name the name of the represented {@link Node}
      */
-    void addToken(TokenType type, File file, Region region, int length, Name name);
+    void addToken(TokenType type, Path file, Region region, int length, Name name);
 
 }

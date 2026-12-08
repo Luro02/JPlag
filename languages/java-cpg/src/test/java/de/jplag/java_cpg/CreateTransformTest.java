@@ -2,7 +2,7 @@ package de.jplag.java_cpg;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
-import java.io.File;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -39,7 +39,7 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
     @MethodSource("provideTuples")
     void createTransformTest(String fileName, GraphTransformation transformation) throws ParsingException, InterruptedException {
 
-        Set<File> files = Set.of(new File(baseDirectory, fileName));
+        Set<Path> files = Set.of(BASE_PATH.resolve(fileName));
         CpgAdapter cpgAdapter = new CpgAdapter();
         cpgAdapter.clearTransformations();
         TranslationResult graph = cpgAdapter.translate(files);

@@ -1,9 +1,12 @@
 package de.jplag.java_cpg;
 
 import java.io.File;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 
@@ -51,7 +54,7 @@ public class CpgAdapter {
     }
 
     @SuppressWarnings("unchecked")
-    /* package-private */ List<Token> adapt(Set<File> files, boolean normalize) throws ParsingException, InterruptedException {
+    /* package-private */ List<Token> adapt(Set<Path> files, boolean normalize) throws ParsingException, InterruptedException {
         assert !files.isEmpty();
         if (!normalize) {
             clearTransformations();
@@ -103,13 +106,18 @@ public class CpgAdapter {
         this.reorderingEnabled = enabled;
     }
 
-    /* package-private */ TranslationResult translate(Set<File> files) throws ParsingException, InterruptedException {
+    /* package-private */ TranslationResult translate(Set<Path> files) throws ParsingException, InterruptedException {
         InferenceConfiguration inferenceConfiguration = InferenceConfiguration.builder().inferRecords(true).inferDfgForUnresolvedCalls(true).build();
+
+        Map<Path, Path> originalPaths = new LinkedHashMap<>();
+        files.forEach(file -> originalPaths.put(file.toAbsolutePath().normalize(), file));
 
         TranslationResult translationResult;
         try {
             TranslationConfiguration.Builder configBuilder = new TranslationConfiguration.Builder().inferenceConfiguration(inferenceConfiguration)
-                    .sourceLocations(files.toArray(new File[] {})).registerLanguage(new JavaLanguage());
+                    .sourceLocations(originalPaths.keySet().stream().map(Path::toFile).toArray(File[]::new)).registerLanguage(new JavaLanguage())
+                    .configurePass(getKClass(TokenizationPass.class),
+                            new TokenizationPass.Configuration(path -> originalPaths.getOrDefault(path.toAbsolutePath().normalize(), path)));
 
             List<Class<? extends Pass<?>>> passClasses = new ArrayList<>(List.of(TypeResolver.class, TypeHierarchyResolver.class,
                     ImportResolver.class, SymbolResolver.class, PrepareTransformationPass.class, FixAstPass.class, DynamicInvokeResolver.class,

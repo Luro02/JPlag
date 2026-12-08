@@ -53,7 +53,7 @@ import static de.jplag.java_cpg.token.CpgTokenType.WHILE_BLOCK_END;
 import static de.jplag.java_cpg.token.CpgTokenType.WHILE_BLOCK_START;
 import static de.jplag.java_cpg.token.CpgTokenType.WHILE_STATEMENT;
 
-import java.io.File;
+import java.nio.file.Path;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.Objects;
@@ -129,7 +129,7 @@ public class CpgNodeListener extends ACpgNodeListener {
             Token next;
             final CpgTokenConsumer consumer = new CpgTokenConsumer() {
                 @Override
-                public void addToken(TokenType type, File file, Region region, int length, Name name) {
+                public void addToken(TokenType type, Path file, Region region, int length, Name name) {
                     next = new CpgToken(type, file, region, length, name);
                 }
             };
@@ -158,7 +158,7 @@ public class CpgNodeListener extends ACpgNodeListener {
 
     @Override
     public void exit(TranslationUnitDeclaration translationUnitDeclaration) {
-        tokenConsumer.addToken(FILE_END, new File(translationUnitDeclaration.getName().toString()), new Region(-1, -1, -1, -1), -1,
+        tokenConsumer.addToken(FILE_END, Path.of(translationUnitDeclaration.getName().toString()), new Region(-1, -1, -1, -1), -1,
                 translationUnitDeclaration.getName());
     }
 

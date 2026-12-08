@@ -9,12 +9,10 @@ import static de.jplag.java_cpg.transformation.TransformationRepository.removeLi
 import static de.jplag.java_cpg.transformation.TransformationRepository.removeLibraryRecord;
 import static de.jplag.java_cpg.transformation.TransformationRepository.removeUnusedVariableDeclaration;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -39,13 +37,11 @@ import de.jplag.java_cpg.transformation.GraphTransformation;
 public class PlagiarismDetectionTest {
 
     protected static final Path BASE_PATH = Path.of("src", "test", "resources", "java");
-    protected static File baseDirectory;
     private static JavaCpgLanguage language;
 
     @BeforeAll
     static void setUpOnce() {
         language = new JavaCpgLanguage();
-        baseDirectory = BASE_PATH.toFile();
     }
 
     private static Stream<Arguments> getArguments() {
@@ -59,29 +55,30 @@ public class PlagiarismDetectionTest {
 
     @ParameterizedTest
     @MethodSource("getArguments")
-    void testPlagiarismPair(String submissionsPath, GraphTransformation[] transformation) {
+    void testPlagiarismPair(String submissionsPath, GraphTransformation[] transformation) throws IOException {
         language.resetTransformations();
         language.addTransformations(transformation);
 
-        File root = new File(baseDirectory, submissionsPath);
-        File[] content = root.listFiles();
-        Assertions.assertNotNull(content);
-        List<Set<File>> submissions = new ArrayList<>();
-        if (Arrays.stream(content).anyMatch(File::isDirectory)) {
-            Arrays.stream(content).map(submissionDir -> {
-                try (Stream<Path> stream = Files.walk(submissionDir.toPath())) {
-                    return stream.map(Path::toFile).filter(File::isFile).collect(Collectors.toSet());
+        List<Path> content;
+        try (Stream<Path> entries = Files.list(BASE_PATH.resolve(submissionsPath))) {
+            content = entries.toList();
+        }
+        List<Set<Path>> submissions = new ArrayList<>();
+        if (content.stream().anyMatch(Files::isDirectory)) {
+            content.stream().map(submissionDir -> {
+                try (Stream<Path> stream = Files.walk(submissionDir)) {
+                    return stream.filter(Files::isRegularFile).collect(Collectors.toSet());
                 } catch (IOException e) {
                     throw new RuntimeException(e);
                 }
             }).forEach(submissions::add);
         } else {
             // single-file submission
-            Arrays.stream(content).map(Set::of).forEach(submissions::add);
+            content.stream().map(Set::of).forEach(submissions::add);
         }
 
         List<List<Token>> results = new ArrayList<>();
-        for (Set<File> submissionFiles : submissions) {
+        for (Set<Path> submissionFiles : submissions) {
             try {
                 List<Token> tokens = language.parse(submissionFiles, true);
                 results.add(tokens);

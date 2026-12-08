@@ -1,6 +1,6 @@
 package de.jplag.java_cpg.token;
 
-import java.io.File;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.IntStream;
@@ -28,7 +28,7 @@ public abstract class CpgTokenConsumer implements TokenConsumer {
      * length of any sensible line of code.
      */
     private static final int MULTILINE_TOKEN_LENGTH = 1024;
-    private File currentFile;
+    private Path currentFile;
 
     private static int calculateLength(Region region) {
         if (region.getEndLine() == region.startLine) {
@@ -47,10 +47,10 @@ public abstract class CpgTokenConsumer implements TokenConsumer {
         logger.debug("{} / {}", type, node);
         PhysicalLocation location = node.getLocation();
 
-        File file;
+        Path file;
         Region region;
         if (Objects.nonNull(location)) {
-            file = new File(location.getArtifactLocation().getUri());
+            file = Path.of(location.getArtifactLocation().getUri());
             region = location.getRegion();
             currentFile = file;
         } else if (node instanceof Declaration) {

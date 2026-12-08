@@ -5,6 +5,7 @@ import de.fraunhofer.aisec.cpg.TranslationResult
 import de.fraunhofer.aisec.cpg.graph.Name
 import de.fraunhofer.aisec.cpg.graph.Node
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker
+import de.fraunhofer.aisec.cpg.passes.PassConfiguration
 import de.fraunhofer.aisec.cpg.passes.TranslationResultPass
 import de.fraunhofer.aisec.cpg.passes.configuration.DependsOn
 import de.fraunhofer.aisec.cpg.sarif.Region
@@ -16,8 +17,9 @@ import de.jplag.java_cpg.token.CpgTokenConsumer
 import de.jplag.java_cpg.visitor.NodeOrderStrategy
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
-import java.io.File
+import java.nio.file.Path
 import java.util.ArrayDeque
+import java.util.function.UnaryOperator
 
 /**
  * This pass tokenizes the [TranslationResult].
@@ -25,6 +27,9 @@ import java.util.ArrayDeque
 @DependsOn(CpgTransformationPass::class)
 class TokenizationPass(ctx: TranslationContext) : TranslationResultPass(ctx) {
 
+    class Configuration(val originalPath: UnaryOperator<Path>) : PassConfiguration()
+
+    private val configuration = ctx.config.passConfigurations[TokenizationPass::class] as Configuration
     private val tokenList = ArrayList<Token>()
     private val consumer: CpgTokenConsumer
 
@@ -65,12 +70,12 @@ class TokenizationPass(ctx: TranslationContext) : TranslationResultPass(ctx) {
     private inner class ConcreteCpgTokenConsumer : CpgTokenConsumer() {
         override fun addToken(
             type: TokenType,
-            file: File,
+            file: Path,
             region: Region,
             length: Int,
             name: Name
         ) {
-            val token = CpgToken(type, file, region, length, name)
+            val token = CpgToken(type, configuration.originalPath.apply(file), region, length, name)
             tokenList.add(token)
         }
     }

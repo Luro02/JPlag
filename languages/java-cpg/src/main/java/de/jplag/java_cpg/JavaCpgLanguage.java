@@ -22,7 +22,7 @@ import static de.jplag.java_cpg.transformation.TransformationRepository.wrapForS
 import static de.jplag.java_cpg.transformation.TransformationRepository.wrapThenStatement;
 import static de.jplag.java_cpg.transformation.TransformationRepository.wrapWhileStatement;
 
-import java.io.File;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 
@@ -83,7 +83,12 @@ public class JavaCpgLanguage implements Language {
     }
 
     @Override
-    public List<Token> parse(Set<File> files, boolean normalize) throws ParsingException {
+    public String getVersionFlagInformation() {
+        return "Java (CPG frontend)";
+    }
+
+    @Override
+    public List<Token> parse(Set<Path> files, boolean normalize) throws ParsingException {
         try {
             return cpgAdapter.adapt(files, normalize);
         } catch (InterruptedException e) {

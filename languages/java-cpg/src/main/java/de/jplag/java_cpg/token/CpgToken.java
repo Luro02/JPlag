@@ -1,6 +1,6 @@
 package de.jplag.java_cpg.token;
 
-import java.io.File;
+import java.nio.file.Path;
 import java.util.Objects;
 
 import de.fraunhofer.aisec.cpg.graph.Name;
@@ -17,12 +17,12 @@ public class CpgToken extends Token {
     /**
      * Creates a new {@link CpgToken}.
      * @param tokenType the {@link TokenType}
-     * @param file the {@link File} that contains the represented piece of code
+     * @param file the source {@link Path} that contains the represented piece of code
      * @param region the {@link Region} representing the Token location
      * @param length the length of the represented code
      * @param name the name of the represented CPG node
      */
-    public CpgToken(TokenType tokenType, File file, Region region, int length, Name name) {
+    public CpgToken(TokenType tokenType, Path file, Region region, int length, Name name) {
         super(tokenType, file, region.startLine, region.startColumn, region.getEndLine(), region.getEndColumn(), length);
         this.name = name;
     }

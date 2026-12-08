@@ -2,7 +2,7 @@ package de.jplag.java_cpg;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.File;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -38,7 +38,7 @@ class MatchingTest extends AbstractJavaCpgLanguageTest {
     @ParameterizedTest
     @MethodSource("providePairs")
     <T extends Node> void testMatch(String filename, Class<T> rootType, SimpleGraphPattern<T> pattern) throws InterruptedException {
-        File file = new File(baseDirectory, filename);
+        Path file = BASE_PATH.resolve(filename);
         try {
             CpgAdapter cpgAdapter = new CpgAdapter();
             cpgAdapter.clearTransformations();
