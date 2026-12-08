@@ -1,17 +1,31 @@
 package de.jplag;
 
+import static de.jplag.java.JavaTokenType.J_ASSIGN;
+import static de.jplag.java.JavaTokenType.J_CLASS_END;
+import static de.jplag.java.JavaTokenType.J_RETURN;
+import static de.jplag.java.JavaTokenType.J_VARDEF;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import de.jplag.comparison.GreedyStringTiling;
+import de.jplag.comparison.TokenSequenceMapper;
 import de.jplag.exceptions.BasecodeException;
 import de.jplag.exceptions.ExitException;
 import de.jplag.exceptions.RootDirectoryException;
+import de.jplag.java.JavaLanguage;
+import de.jplag.options.JPlagOptions;
 
 /**
  * Tests the basecode functionality, that allows specifying a shared foundation, from which all submissions were
@@ -74,6 +88,34 @@ class BaseCodeTest extends TestBase {
     }
 
     @Test
+    void baseCodeMasksOnlyMatchedOccurrencesOfEqualTokens() {
+        var language = new JavaLanguage();
+        var options = new JPlagOptions(language, Set.of(), Set.of()).withMinimumTokenMatch(2);
+        Submission baseCode = submissionWithTypeEqualTokens("base", language, J_VARDEF, J_ASSIGN);
+        Submission first = submissionWithTypeEqualTokens("first", language, J_VARDEF, J_ASSIGN, J_VARDEF, J_RETURN);
+        Submission second = submissionWithTypeEqualTokens("second", language, J_VARDEF, J_RETURN, J_VARDEF, J_ASSIGN, J_CLASS_END);
+        Token baseCodeOccurrence = first.getTokenList().getFirst();
+        Token remainingOccurrence = first.getTokenList().get(2);
+        assertNotSame(baseCodeOccurrence, remainingOccurrence);
+        assertEquals(baseCodeOccurrence, remainingOccurrence);
+
+        var submissions = mock(SubmissionSet.class);
+        when(submissions.getSubmissions()).thenReturn(List.of(first, second));
+        when(submissions.hasBaseCode()).thenReturn(true);
+        when(submissions.getBaseCode()).thenReturn(baseCode);
+        var tiling = new GreedyStringTiling(options, new TokenSequenceMapper(submissions));
+        assertEquals(2, tiling.generateBaseCodeMarking(first, baseCode).getNumberOfMatchedTokens());
+        assertEquals(2, tiling.generateBaseCodeMarking(second, baseCode).getNumberOfMatchedTokens());
+
+        JPlagComparison comparison = tiling.compare(first, second);
+        assertEquals(1, comparison.matches().size());
+        Match match = comparison.matches().getFirst();
+        assertEquals(2, match.startOfFirst());
+        assertEquals(0, match.startOfSecond());
+        assertEquals(2, match.minimumLength());
+    }
+
+    @Test
     @DisplayName("test invalid root folder")
     void testInvalidRoot() {
         assertThrows(RootDirectoryException.class, () -> runJPlagWithDefaultOptions("WrongRoot"));
@@ -115,5 +157,33 @@ class BaseCodeTest extends TestBase {
 
     private void hasSubdirectoryRoot(Submission submission) {
         assertEquals("src", submission.getRoot().getFileName().toString());
+    }
+
+    private static Submission submissionWithTypeEqualTokens(String name, JavaLanguage language, TokenType... types) {
+        Path file = Path.of(name + ".java");
+        var submission = new Submission(name, file, true, List.of(file), language);
+        List<Token> tokens = new ArrayList<>();
+        for (int i = 0; i < types.length; i++) {
+            tokens.add(new TypeEqualToken(types[i], file, i + 1));
+        }
+        tokens.add(Token.fileEnd(file));
+        submission.setTokenList(tokens);
+        return submission;
+    }
+
+    private static final class TypeEqualToken extends Token {
+        private TypeEqualToken(TokenType type, Path file, int line) {
+            super(type, file, line, 1, line, 2, 1);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof TypeEqualToken token && getType().equals(token.getType());
+        }
+
+        @Override
+        public int hashCode() {
+            return getType().hashCode();
+        }
     }
 }

@@ -1,13 +1,12 @@
 package de.jplag.comparison;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import de.jplag.JPlagComparison;
 import de.jplag.Match;
@@ -26,7 +25,8 @@ import de.jplag.options.JPlagOptions;
 public class GreedyStringTiling {
     private final int minimumMatchLength;
     private final JPlagOptions options;
-    private final Map<Submission, Set<Token>> baseCodeMarkings = new IdentityHashMap<>();
+    // Token equality can ignore source positions, but base code only masks matched occurrences.
+    private final Map<Submission, BitSet> baseCodeMarkings = new IdentityHashMap<>();
 
     private final Map<Submission, RollingTokenHashTable> cachedHashLookupTables = Collections.synchronizedMap(new IdentityHashMap<>());
 
@@ -58,11 +58,10 @@ public class GreedyStringTiling {
     public final JPlagComparison generateBaseCodeMarking(Submission submission, Submission baseCodeSubmission) {
         JPlagComparison comparison = compare(submission, baseCodeSubmission);
 
-        List<Token> submissionTokenList = submission.getTokenList();
-        Set<Token> baseCodeMarking = new HashSet<>();
+        BitSet baseCodeMarking = new BitSet();
         for (Match match : comparison.matches()) {
             int startIndex = comparison.firstSubmission() == submission ? match.startOfFirst() : match.startOfSecond();
-            baseCodeMarking.addAll(submissionTokenList.subList(startIndex, startIndex + match.minimumLength()));
+            baseCodeMarking.set(startIndex, startIndex + match.minimumLength());
         }
         baseCodeMarkings.put(submission, baseCodeMarking);
 
@@ -206,12 +205,12 @@ public class GreedyStringTiling {
      * Calculates an array of exclusion flags for a token sequence based on the basecode.
      */
     private boolean[] calculateExcludedTokens(Submission submission) {
-        Set<Token> baseCodeTokens = baseCodeMarkings.get(submission);
+        BitSet baseCodePositions = baseCodeMarkings.get(submission);
         List<Token> tokens = submission.getTokenList();
         boolean[] exclusionFlags = new boolean[tokens.size()];
         for (int tokenIndex = 0; tokenIndex < exclusionFlags.length; tokenIndex++) {
             exclusionFlags[tokenIndex] = tokens.get(tokenIndex).getType().isExcludedFromMatching()
-                    || baseCodeTokens != null && baseCodeTokens.contains(tokens.get(tokenIndex));
+                    || baseCodePositions != null && baseCodePositions.get(tokenIndex);
         }
         return exclusionFlags;
     }
