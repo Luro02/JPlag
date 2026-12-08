@@ -1,14 +1,21 @@
 package de.jplag.java_cpg;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import java.util.stream.Stream;
 
 import de.fraunhofer.aisec.cpg.ConfigurationException;
 import de.fraunhofer.aisec.cpg.InferenceConfiguration;
@@ -66,6 +73,49 @@ public class CpgAdapter {
         return (List<Token>) translate.getScratch().getOrDefault("tokenList", List.of());
     }
 
+    private static final class SourceFiles implements AutoCloseable {
+        private final Map<Path, Path> originalPaths = new LinkedHashMap<>();
+        private final Map<FileSystem, Path> stagingRoots = new HashMap<>();
+        private Path stagingDirectory;
+
+        private void add(Path original) throws IOException {
+            Path source = original.toAbsolutePath().normalize();
+            Path localPath = source;
+            if (source.getFileSystem() != FileSystems.getDefault()) {
+                // The CPG frontend needs local files; preserve the archive layout for multi-file submissions.
+                if (stagingDirectory == null) {
+                    stagingDirectory = Files.createTempDirectory("jplag-java-cpg-");
+                }
+                Path root = stagingRoots.computeIfAbsent(source.getFileSystem(),
+                        _ -> stagingDirectory.resolve(Integer.toString(stagingRoots.size())));
+                localPath = root.resolve(source.getRoot().relativize(source).toString()).normalize();
+                if (!localPath.startsWith(root) || localPath.equals(root)) {
+                    throw new IOException("Cannot stage source outside the translation directory: " + original);
+                }
+                Files.createDirectories(localPath.getParent());
+                Files.copy(source, localPath);
+            }
+            originalPaths.put(localPath, original);
+        }
+
+        private Path originalPath(Path localPath) {
+            return originalPaths.getOrDefault(localPath.toAbsolutePath().normalize(), localPath);
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (stagingDirectory != null) {
+                List<Path> paths;
+                try (Stream<Path> walk = Files.walk(stagingDirectory)) {
+                    paths = walk.sorted(Comparator.reverseOrder()).toList();
+                }
+                for (Path path : paths) {
+                    Files.delete(path);
+                }
+            }
+        }
+    }
+
     /**
      * Adds a transformation at the end of its respective ATransformationPass.
      * @param transformation a {@link GraphTransformation}
@@ -109,15 +159,15 @@ public class CpgAdapter {
     /* package-private */ TranslationResult translate(Set<Path> files) throws ParsingException, InterruptedException {
         InferenceConfiguration inferenceConfiguration = InferenceConfiguration.builder().inferRecords(true).inferDfgForUnresolvedCalls(true).build();
 
-        Map<Path, Path> originalPaths = new LinkedHashMap<>();
-        files.forEach(file -> originalPaths.put(file.toAbsolutePath().normalize(), file));
-
         TranslationResult translationResult;
-        try {
+        try (SourceFiles sources = new SourceFiles()) {
+            for (Path file : files) {
+                sources.add(file);
+            }
             TranslationConfiguration.Builder configBuilder = new TranslationConfiguration.Builder().inferenceConfiguration(inferenceConfiguration)
-                    .sourceLocations(originalPaths.keySet().stream().map(Path::toFile).toArray(File[]::new)).registerLanguage(new JavaLanguage())
-                    .configurePass(getKClass(TokenizationPass.class),
-                            new TokenizationPass.Configuration(path -> originalPaths.getOrDefault(path.toAbsolutePath().normalize(), path)));
+                    .sourceLocations(sources.originalPaths.keySet().stream().map(Path::toFile).toArray(File[]::new))
+                    .registerLanguage(new JavaLanguage())
+                    .configurePass(getKClass(TokenizationPass.class), new TokenizationPass.Configuration(sources::originalPath));
 
             List<Class<? extends Pass<?>>> passClasses = new ArrayList<>(List.of(TypeResolver.class, TypeHierarchyResolver.class,
                     ImportResolver.class, SymbolResolver.class, PrepareTransformationPass.class, FixAstPass.class, DynamicInvokeResolver.class,
@@ -136,7 +186,7 @@ public class CpgAdapter {
 
         } catch (InterruptedException e) {
             throw e;
-        } catch (ExecutionException | ConfigurationException e) {
+        } catch (ExecutionException | ConfigurationException | IOException e) {
             throw new ParsingException(List.copyOf(files).getFirst(), e);
         }
         return translationResult;
