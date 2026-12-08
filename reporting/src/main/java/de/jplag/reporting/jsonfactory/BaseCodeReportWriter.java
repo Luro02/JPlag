@@ -1,8 +1,10 @@
 package de.jplag.reporting.jsonfactory;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -57,27 +59,39 @@ public class BaseCodeReportWriter {
         if (submission.getBaseCodeComparison() != null) {
             JPlagComparison baseCodeComparison = submission.getBaseCodeComparison();
             boolean takeLeft = baseCodeComparison.firstSubmission().equals(submission);
-            matches = baseCodeComparison.matches().stream().map(match -> convertToBaseCodeMatch(submission, match, takeLeft)).toList();
+            matches = new ArrayList<>();
+            for (Match match : baseCodeComparison.matches()) {
+                int startIndex = takeLeft ? match.startOfFirst() : match.startOfSecond();
+                int endIndex = takeLeft ? match.endOfFirst() : match.endOfSecond();
+                addBaseCodeMatches(matches, submission, startIndex, endIndex);
+            }
         }
         resultWriter.addJsonEntry(matches, RelativePath.of(BASEPATH, submissionToIdFunction.apply(submission).concat(".json")));
     }
 
-    private BaseCodeMatch convertToBaseCodeMatch(Submission submission, Match match, boolean takeLeft) {
-        List<Token> tokens = submission.getTokenList().subList(takeLeft ? match.startOfFirst() : match.startOfSecond(),
-                (takeLeft ? match.endOfFirst() : match.endOfSecond()) + 1);
+    private void addBaseCodeMatches(List<BaseCodeMatch> matches, Submission submission, int startIndex, int endIndex) {
+        List<Token> tokens = submission.getTokenList();
+        int spanStart = startIndex;
+        // CPG normalization can move a token across files without changing its source location.
+        for (int index = startIndex + 1; index <= endIndex; index++) {
+            if (!Objects.equals(tokens.get(spanStart).getFile(), tokens.get(index).getFile())) {
+                matches.add(convertToBaseCodeMatch(submission, spanStart, index - 1));
+                spanStart = index;
+            }
+        }
+        matches.add(convertToBaseCodeMatch(submission, spanStart, endIndex));
+    }
 
+    private BaseCodeMatch convertToBaseCodeMatch(Submission submission, int startIndex, int endIndex) {
+        List<Token> tokens = submission.getTokenList().subList(startIndex, endIndex + 1);
         Comparator<? super Token> lineStartComparator = Comparator.comparingInt(Token::getStartLine).thenComparingInt(Token::getStartColumn);
         Comparator<? super Token> lineEndComparator = Comparator.comparingInt(Token::getEndLine).thenComparingInt(Token::getEndColumn);
         Token start = tokens.stream().min(lineStartComparator).orElseThrow();
         Token end = tokens.stream().max(lineEndComparator).orElseThrow();
 
-        CodePosition startPosition = new CodePosition(start.getStartLine(), start.getStartColumn() - 1,
-                takeLeft ? match.startOfFirst() : match.startOfSecond());
-        CodePosition endPosition = new CodePosition(end.getEndLine(), end.getEndColumn() - 1, takeLeft ? match.endOfFirst() : match.endOfSecond());
-
-        int length = takeLeft ? match.lengthOfFirst() : match.lengthOfSecond();
-
+        CodePosition startPosition = new CodePosition(start.getStartLine(), start.getStartColumn() - 1, startIndex);
+        CodePosition endPosition = new CodePosition(end.getEndLine(), end.getEndColumn() - 1, endIndex);
         return new BaseCodeMatch(FilePathUtil.getRelativeSubmissionPath(start.getFile(), submission, submissionToIdFunction).toString(),
-                startPosition, endPosition, length);
+                startPosition, endPosition, tokens.size());
     }
 }

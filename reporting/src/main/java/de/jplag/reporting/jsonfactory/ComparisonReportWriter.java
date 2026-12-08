@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
@@ -139,9 +140,12 @@ public class ComparisonReportWriter {
         Comparator<? super Token> lineEndComparator = Comparator.comparingInt(Token::getEndLine).thenComparingInt(Token::getEndColumn);
 
         Token startOfFirst = tokensFirst.stream().min(lineStartComparator).orElseThrow();
-        Token endOfFirst = tokensFirst.stream().max(lineEndComparator).orElseThrow();
         Token startOfSecond = tokensSecond.stream().min(lineStartComparator).orElseThrow();
-        Token endOfSecond = tokensSecond.stream().max(lineEndComparator).orElseThrow();
+        // The summary names one file per side; the token stream and tiles carry the full match.
+        Token endOfFirst = tokensFirst.stream().filter(token -> Objects.equals(startOfFirst.getFile(), token.getFile())).max(lineEndComparator)
+                .orElseThrow();
+        Token endOfSecond = tokensSecond.stream().filter(token -> Objects.equals(startOfSecond.getFile(), token.getFile())).max(lineEndComparator)
+                .orElseThrow();
 
         String firstFileName = FilePathUtil.getRelativeSubmissionPath(startOfFirst.getFile(), comparison.firstSubmission(), submissionToIdFunction)
                 .toString();
