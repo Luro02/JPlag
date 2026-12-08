@@ -52,7 +52,16 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-javadoc-plugin</artifactId>
                 <configuration>
-                    <failOnError>false</failOnError>
+                    <!-- Javadoc needs the compiled Kotlin passes referenced by the Java sources. -->
+                    <additionalDependencies>
+                        <additionalDependency>
+                            <groupId>${project.groupId}</groupId>
+                            <artifactId>${project.artifactId}</artifactId>
+                            <version>${project.version}</version>
+                            <scope>system</scope>
+                            <systemPath>${project.build.directory}/${project.build.finalName}.jar</systemPath>
+                        </additionalDependency>
+                    </additionalDependencies>
                 </configuration>
             </plugin>
         </plugins>
