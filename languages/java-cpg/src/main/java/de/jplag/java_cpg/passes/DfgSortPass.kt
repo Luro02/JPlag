@@ -806,7 +806,10 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
 
     private fun getSortIndexByType(node: Node, essentialNodes: Set<Node>): Int =
         when (node) {
-            is Return -> 2
+            // A statement that always leaves the block must stay last, or the statements scheduled after it become
+            // unreachable. This applies to the jump itself; a statement that only contains one, such as `if (c) break;`,
+            // can also complete normally and is ranked like any other statement.
+            is Return, is Break, is Continue, is Throw -> 2
             !in essentialNodes -> 1
             else -> 0
         }

@@ -49,12 +49,16 @@ import de.fraunhofer.aisec.cpg.graph.edges.flows.FieldDataflowGranularity;
 import de.fraunhofer.aisec.cpg.graph.edges.flows.FullDataflowGranularity;
 import de.fraunhofer.aisec.cpg.graph.edges.flows.Granularity;
 import de.fraunhofer.aisec.cpg.graph.expressions.Assert;
+import de.fraunhofer.aisec.cpg.graph.expressions.Assign;
 import de.fraunhofer.aisec.cpg.graph.expressions.BinaryOperator;
 import de.fraunhofer.aisec.cpg.graph.expressions.Block;
+import de.fraunhofer.aisec.cpg.graph.expressions.Break;
 import de.fraunhofer.aisec.cpg.graph.expressions.Call;
 import de.fraunhofer.aisec.cpg.graph.expressions.CatchClause;
+import de.fraunhofer.aisec.cpg.graph.expressions.Continue;
 import de.fraunhofer.aisec.cpg.graph.expressions.DeclarationStatement;
 import de.fraunhofer.aisec.cpg.graph.expressions.For;
+import de.fraunhofer.aisec.cpg.graph.expressions.ForEach;
 import de.fraunhofer.aisec.cpg.graph.expressions.IfElse;
 import de.fraunhofer.aisec.cpg.graph.expressions.MemberAccess;
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference;
@@ -639,6 +643,64 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
         assertEquals(callsIn(before), callsIn(after));
     }
 
+    static Stream<Arguments> blockEndingJumps() {
+        // Before a throw, only an effect that outlives it matters, so that case writes a field instead of the local.
+        return Stream.of(Arguments.of("found = value;", "break;", Break.class), Arguments.of("found = value;", "continue;", Continue.class),
+                Arguments.of("last = value;", "throw new IllegalStateException();", Throw.class));
+    }
+
+    @ParameterizedTest
+    @MethodSource("blockEndingJumps")
+    void dfgNormalizationKeepsAJumpAfterTheStatementsOfItsBlock(String statement, String jump, Class<? extends Node> jumpType) throws Exception {
+        // The local assignment is needed but not essential, so it ranks after the essential jump unless jumps are kept last.
+        String source = """
+                class Example {
+                    static int last;
+                    static int test(int[] values) {
+                        int found = 0;
+                        for (int value : values) {
+                            if (value < 0) {
+                                %s
+                                %s
+                            }
+                        }
+                        return found;
+                    }
+                }
+                """.formatted(statement, jump);
+        var function = testFunction(translate(source, true));
+        assertEogIntegrity(function);
+
+        var thenBlock = (Block) nodesOf(function, IfElse.class).getFirst().getThenStatement();
+        var statements = thenBlock.getStatements();
+        assertEquals(2, statements.size());
+        assertInstanceOf(Assign.class, statements.getFirst());
+        assertInstanceOf(jumpType, statements.getLast());
+        assertTrue(reachableFromEntry(function).contains(statements.getFirst()), "The assignment before the jump must stay reachable");
+    }
+
+    @Test
+    void dfgNormalizationRanksAStatementThatContainsAJumpLikeOtherStatements() throws Exception {
+        // `if (...) break;` can complete normally, so it must not be moved behind the statement that follows it.
+        var function = testFunction(translate("""
+                class Example {
+                    static int test(int[] values) {
+                        int total = 0;
+                        for (int value : values) {
+                            if (value < 0) break;
+                            total += value;
+                        }
+                        return total;
+                    }
+                }
+                """, true));
+        assertEogIntegrity(function);
+
+        var body = (Block) nodesOf(function, ForEach.class).getFirst().getStatement();
+        assertInstanceOf(IfElse.class, body.getStatements().getFirst());
+        assertEquals("total += value;", body.getStatements().getLast().getCode());
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void convertedLoopsPreserveShadowingAndNestedScopes(boolean reorder) throws Exception {
@@ -749,6 +811,10 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
 
     private static List<String> callsIn(Function function) {
         return SubgraphWalker.INSTANCE.flattenAST(function, node -> false).stream().filter(Call.class::isInstance).map(Node::getCode).toList();
+    }
+
+    private static <T extends Node> List<T> nodesOf(Function function, Class<T> type) {
+        return SubgraphWalker.INSTANCE.flattenAST(function, node -> false).stream().filter(type::isInstance).map(type::cast).toList();
     }
 
     private static Set<Node> reachableFromEntry(Function function) {
