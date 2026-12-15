@@ -75,6 +75,7 @@
 
         <!-- Dependency versions -->
         <version.antlr4>4.13.2</version.antlr4>
+        <version.apache.commons.lang3>3.21.0</version.apache.commons.lang3>
         <version.apache.commons.math>3.6.1</version.apache.commons.math>
         <version.archunit>1.5.1</version.archunit>
         <version.argparser4j>0.9.0</version.argparser4j>
@@ -233,6 +234,11 @@
             </dependency>
 
             <!-- Apache commons -->
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-lang3</artifactId>
+                <version>${version.apache.commons.lang3}</version>
+            </dependency>
             <dependency>
                 <groupId>org.apache.commons</groupId>
                 <artifactId>commons-math3</artifactId>
