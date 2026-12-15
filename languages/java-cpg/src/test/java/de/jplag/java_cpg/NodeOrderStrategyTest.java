@@ -2,6 +2,7 @@ package de.jplag.java_cpg;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -51,6 +52,66 @@ class NodeOrderStrategyTest {
             var tokens = language.parse(new LinkedHashSet<>(inputOrder), false);
             assertEquals(files, tokens.stream().map(Token::getFile).distinct().toList());
         }
+    }
+
+    /**
+     * The method order offers `Cell.lineToString` and `Cell.toString` as candidates of unresolved calls in the order of the
+     * translation units, so their placement used to depend on the order in which the submission's files were passed in.
+     * @param directory the submission directory
+     * @throws Exception if the fixture cannot be written or parsed
+     */
+    @Test
+    void methodOrderDoesNotDependOnInputFileOrder(@TempDir Path directory) throws Exception {
+        Path main = writeGameClass(directory, "Main", """
+                public final class Main {
+                    public static void main(String[] args) {
+                        Field field = new Field(3);
+                        System.out.println(field.toString());
+                    }
+                }
+                """);
+        Path field = writeGameClass(directory, "Field", """
+                public class Field {
+                    private final Cell[][] field;
+                    public Field(int size) { field = new Cell[size][size]; }
+                    public String toString() {
+                        StringBuilder output = new StringBuilder();
+                        for (int i = 0; i < field.length; i++) {
+                            StringBuilder row = new StringBuilder();
+                            row.append(field[i][0].lineToString());
+                            for (int j = 0; j < field[i].length; j++) {
+                                row.append(field[i][j].toString());
+                            }
+                            output.append(row.toString().stripTrailing()).append(System.lineSeparator());
+                        }
+                        return output.toString();
+                    }
+                }
+                """);
+        Path cell = writeGameClass(directory, "Cell", """
+                public class Cell {
+                    private boolean rightOccupied;
+                    public String lineToString() { return rightOccupied ? "|" : " "; }
+                    public String toString() { return "   " + lineToString(); }
+                }
+                """);
+        var language = new JavaCpgLanguage().withNormalizations(List.of());
+
+        var expected = tokenPositions(language.parse(new LinkedHashSet<>(List.of(main, field, cell)), false));
+        for (var inputOrder : List.of(List.of(main, cell, field), List.of(field, main, cell), List.of(field, cell, main), List.of(cell, main, field),
+                List.of(cell, field, main))) {
+            assertEquals(expected, tokenPositions(language.parse(new LinkedHashSet<>(inputOrder), false)), inputOrder::toString);
+        }
+    }
+
+    private static Path writeGameClass(Path directory, String name, String body) throws IOException {
+        Path file = directory.resolve("game").resolve(name + ".java");
+        Files.createDirectories(file.getParent());
+        return Files.writeString(file, "package game;\n" + body);
+    }
+
+    private static List<String> tokenPositions(List<Token> tokens) {
+        return tokens.stream().map(token -> token.getType() + "@" + token.getFile().getFileName() + ":" + token.getLine()).toList();
     }
 
     @Test

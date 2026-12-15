@@ -193,7 +193,10 @@ public class CpgAdapter {
         SourceFiles sources = new SourceFiles();
         CompletableFuture<TranslationResult> analysis;
         try {
-            for (Path file : files) {
+            // Submissions arrive as hash sets whose order depends on the absolute paths. CPG keeps the order of the
+            // source locations, and method ordering resolves ties through it, so sort to make the tokens independent
+            // of where the submission is stored.
+            for (Path file : files.stream().sorted().toList()) {
                 sources.add(file);
             }
             TranslationConfiguration.Builder configBuilder = new TranslationConfiguration.Builder().inferenceConfiguration(inferenceConfiguration)
