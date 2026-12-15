@@ -215,7 +215,9 @@ class TokenLocationTest {
     @ValueSource(booleans = {false, true})
     void lambdaTokenCoversSignature(boolean normalize) throws Exception {
         var tokens = parse("LambdaExpressions.java", normalize);
-        var signatures = Map.of("block", "() ->", "expression", "value ->", "multiline", "(left, right) ->");
+        // constructorArgument also checks that CPG translates field accesses on parameters of a lambda passed to a diamond
+        // constructor (Fraunhofer-AISEC/cpg#3153).
+        var signatures = Map.of("block", "() ->", "expression", "value ->", "multiline", "(left, right) ->", "constructorArgument", "(a, b) ->");
 
         for (var entry : signatures.entrySet()) {
             Token token = uniqueToken(tokensInMethod(tokens, entry.getKey()), LAMBDA_EXPRESSION);
