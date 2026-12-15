@@ -2,7 +2,6 @@ package de.jplag.java_cpg.transformation.operations;
 
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.BLOCK__STATEMENTS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -635,73 +634,6 @@ class TransformationUtilTest {
             assertReciprocalEdge(predecessor, dummy, detached);
             assertReciprocalEdge(dummy, target, incoming);
         }
-    }
-
-    @Test
-    void reconnectingOneDetachedExitLeavesItsParallelCutAvailable() {
-        var oldExit = node("oldExit");
-        var newExit = node("newExit");
-        var successor = node("successor");
-        var first = connect(oldExit, successor, true, true);
-        var second = connect(oldExit, successor, true, true);
-        EvaluationOrder adopted;
-
-        try (var context = new GraphMutationContext()) {
-            TransformationUtil.disconnectPredecessors(successor, successor, context);
-            var dummy = context.getDummyNeighbor();
-            var retained = context.getDetachedIncomingHalf(first);
-            adopted = context.getDetachedIncomingHalf(second);
-
-            TransformationUtil.retargetEogStart(adopted, newExit);
-
-            assertEquals(2, successor.getPrevEOGEdges().size());
-            assertSame(retained, successor.getPrevEOGEdges().getFirst());
-            assertSame(adopted, successor.getPrevEOGEdges().getLast());
-            assertReciprocalEdge(dummy, successor, retained);
-            assertReciprocalEdge(newExit, successor, adopted);
-            assertTrue(adopted.getUnreachable());
-            assertEquals(Boolean.TRUE, adopted.getBranch());
-        }
-
-        assertDetached(oldExit);
-        assertSame(adopted, successor.getPrevEOGEdges().getFirst());
-        assertEquals(1, successor.getPrevEOGEdges().size());
-        assertReciprocalEdge(newExit, successor, adopted);
-    }
-
-    @Test
-    void astSuccessorRequiresAnEdgeFromTheActualExit() {
-        var location = new PhysicalLocation(URI.create("file:///Example.java"), new Region(1, 1, 1, 2));
-        var exit = node("value");
-        var otherExit = node("value");
-        exit.setLocation(location);
-        otherExit.setLocation(location);
-        assertEquals(exit, otherExit);
-        assertNotSame(exit, otherExit);
-
-        var destination = node("destination");
-        connect(exit, node("different continuation"));
-        connect(otherExit, destination);
-
-        assertFalse(TransformationUtil.isAstSuccessor(exit, destination));
-    }
-
-    @Test
-    void astSuccessorRecognizesAnExternalExitEqualToAnInternalNode() {
-        var location = new PhysicalLocation(URI.create("file:///Example.java"), new Region(1, 1, 1, 2));
-        var externalExit = node("value");
-        var internalNode = node("value");
-        externalExit.setLocation(location);
-        internalNode.setLocation(location);
-        assertEquals(externalExit, internalNode);
-        assertNotSame(externalExit, internalNode);
-
-        var destination = new Block();
-        destination.setStatements(List.of(internalNode));
-        var incoming = connect(externalExit, destination);
-
-        assertSame(incoming, TransformationUtil.getEntryEdges(destination, destination).getFirst());
-        assertTrue(TransformationUtil.isAstSuccessor(externalExit, destination));
     }
 
     @Test

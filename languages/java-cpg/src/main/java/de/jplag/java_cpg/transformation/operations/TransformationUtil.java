@@ -217,26 +217,6 @@ public final class TransformationUtil {
         attachEogEdge(edge, outgoingPosition, EOG_APPEND);
     }
 
-    /**
-     * Changes an attached EOG edge's source without changing its position among the target's incoming edges.
-     * @param edge the attached EOG edge
-     * @param source the new source
-     * @throws TransformationException if the original edge is not uniquely attached at both endpoints
-     */
-    public static void retargetEogStart(EvaluationOrder edge, Node source) {
-        if (edge.getStart() == source) {
-            return;
-        }
-
-        int incomingPosition = identityPosition(edge.getEnd().getPrevEOGEdges(), edge);
-        if (incomingPosition == EOG_APPEND) {
-            throw new TransformationException("Cannot retarget a detached EOG edge");
-        }
-        removeEogEdge(edge);
-        edge.setStart(source);
-        attachEogEdge(edge, EOG_APPEND, incomingPosition);
-    }
-
     private static List<DetachedEdge> disconnectSuccessors(AstNode node, Collection<? extends Node> exits, GraphMutationContext mutationContext) {
         // Each operation captures its current boundary; replaying saved edges can reconnect an earlier location.
         return detachEdges(getExitEdges(node, exits), mutationContext);
@@ -268,7 +248,6 @@ public final class TransformationUtil {
             // Each real endpoint keeps its own traversal order; the dummy's order is independent.
             attachEogEdge(edge, outgoingPosition, EOG_APPEND);
             attachEogEdge(incoming, EOG_APPEND, incomingPosition);
-            mutationContext.rememberDetachedIncomingHalf(edge, incoming);
             return new DetachedEdge(boundary, edge, incoming);
         }
 
@@ -607,22 +586,6 @@ public final class TransformationUtil {
     }
 
     /**
-     * Returns true if the {@code maybeSuccessor} {@link Node} is the AST neighbor following the {@code element} node.
-     * @param element a {@link Node} object
-     * @param maybeSuccessor the potential successor {@link Node}
-     * @return true if {@code maybeSuccessor} is an AST successor of {@code element}
-     */
-    public static boolean isAstSuccessor(AstNode element, AstNode maybeSuccessor) {
-        // If maybeSuccessor is the AST successor of element, then an exit edge of element points to maybeSuccessor
-        // The exit is likely to be a child node, not element itself
-        List<AstNode> exits = getEogBorders(element).getExits();
-        Node entry = getEntry(maybeSuccessor);
-
-        return getEntryEdges(maybeSuccessor, entry).stream().map(EvaluationOrder::getStart)
-                .anyMatch(start -> exits.stream().anyMatch(exit -> exit == start));
-    }
-
-    /**
      * Returns true if the {@code maybeSuccessor} {@link Node} is the EOG successor of the {@code exit} node.
      * @param exit a {@link Node} object
      * @param maybeSuccessor the potential successor {@link Node}
@@ -637,7 +600,7 @@ public final class TransformationUtil {
             return entry.getPrevEOGEdges().stream().anyMatch(edge -> exit == edge.getStart() && !subtree.contains(edge.getStart()));
         }
 
-        // Unlike isAstSuccessor, we check for edges from exit directly
+        // Only an edge that starts at this exit counts, not one from another node of the same subtree.
         Node entry = getEntry(astSuccessor);
         List<EvaluationOrder> entryEdges = getEntryEdges(astSuccessor, entry);
 

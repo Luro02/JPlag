@@ -1,14 +1,9 @@
 package de.jplag.java_cpg.transformation.operations;
 
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
-import org.jetbrains.annotations.Nullable;
-
 import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.edges.flows.EvaluationOrder;
 import de.jplag.NormalizationRecorder;
 import de.jplag.java_cpg.token.TokenIdentityTracker;
 
@@ -17,7 +12,6 @@ import de.jplag.java_cpg.token.TokenIdentityTracker;
  */
 public final class GraphMutationContext implements AutoCloseable {
     private final Node dummyNeighbor;
-    private final Map<EvaluationOrder, EvaluationOrder> detachedIncomingByOriginal;
     private final NormalizationRecorder recorder;
     private final TokenIdentityTracker tokenIdentities;
     private volatile boolean closed;
@@ -36,7 +30,6 @@ public final class GraphMutationContext implements AutoCloseable {
     public GraphMutationContext(NormalizationRecorder recorder) {
         this.dummyNeighbor = new Node() {
         };
-        this.detachedIncomingByOriginal = new IdentityHashMap<>();
         this.closed = false;
         this.recorder = Objects.requireNonNull(recorder);
         this.tokenIdentities = new TokenIdentityTracker();
@@ -65,27 +58,6 @@ public final class GraphMutationContext implements AutoCloseable {
         return tokenIdentities;
     }
 
-    void rememberDetachedIncomingHalf(EvaluationOrder original, EvaluationOrder incoming) {
-        detachedIncomingByOriginal.put(original, incoming);
-    }
-
-    /**
-     * Looks up the half that still enters the original target after an edge was cut. The original edge itself becomes the
-     * half that leaves the original source. Saving that original object before editing distinguishes parallel cuts that
-     * have the same endpoints.
-     * @param original edge captured before the cut
-     * @return the incoming half from the most recent cut, or {@code null} if no such half remains attached to the
-     * intermediary node
-     */
-    @Nullable
-    public EvaluationOrder getDetachedIncomingHalf(EvaluationOrder original) {
-        var incoming = detachedIncomingByOriginal.get(original);
-        if (incoming != null && incoming.getStart() == dummyNeighbor && dummyNeighbor.getNextEOGEdges().stream().anyMatch(edge -> edge == incoming)) {
-            return incoming;
-        }
-        return null;
-    }
-
     /**
      * Releases saved nodes and remaining intermediary edges after analysis has completed.
      */
@@ -97,7 +69,6 @@ public final class GraphMutationContext implements AutoCloseable {
         // Reattached halves are no longer in these lists and must survive the translation.
         List.copyOf(dummyNeighbor.getNextEOGEdges()).forEach(TransformationUtil::removeEogEdge);
         List.copyOf(dummyNeighbor.getPrevEOGEdges()).forEach(TransformationUtil::removeEogEdge);
-        detachedIncomingByOriginal.clear();
         tokenIdentities.clear();
 
         closed = true;

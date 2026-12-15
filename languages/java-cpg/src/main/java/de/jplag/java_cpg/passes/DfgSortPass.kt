@@ -6,6 +6,7 @@ import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.declarations.*
 import de.fraunhofer.aisec.cpg.graph.declarations.Function
 import de.fraunhofer.aisec.cpg.graph.edges.flows.Dataflow
+import de.fraunhofer.aisec.cpg.graph.edges.flows.EvaluationOrder
 import de.fraunhofer.aisec.cpg.graph.expressions.*
 import de.fraunhofer.aisec.cpg.graph.types.IncompleteType
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker
@@ -387,16 +388,6 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
         // Optional removals can leave obligatory wrapper blocks empty.
         if (parent.statements.isEmpty()) return
 
-        // save entry point to keep EOG graph intact at the end
-        val entry = TransformationUtil.getEogBorders(parent.statements[0]).entries[0]
-        val dummy = mutationContext.dummyNeighbor
-        val incomingBoundaries = TransformationUtil.getEntryEdges(parent, entry).filterNot { it.start === dummy }
-
-        val exit = TransformationUtil.getEogBorders(parent.statements.last()).exits[0]
-        val outgoingBoundaries = TransformationUtil.getExitEdges(parent, listOf(exit))
-            .filterNot { it.end === dummy }
-            .map { it to it.end }
-
         val worklist = mutableListOf<Expression>()
         val done = mutableListOf<Expression>()
         val doneSet = identitySetOf<Node>()
@@ -426,15 +417,6 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
             if (!allSuccessorsDone(element)) {
                 continue
             }
-            // insert before last element
-            if (done.isNotEmpty()) {
-
-                // Implicit return statement has no location, but should remain the last element
-                val newSuccessor = done[0]
-                if (!TransformationUtil.isAstSuccessor(element, newSuccessor)) {
-                    TransformationUtil.insertBefore(element, newSuccessor, mutationContext)
-                }
-            }
             done.add(0, element)
             doneSet.add(element)
             if (isBlockStatement(element)) {
@@ -459,45 +441,76 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
 
         }
 
-        if (done.size != relevantStatementsInThisBlock.size || relevantStatementsInThisBlock.any { it !in doneSet }) {
+        // Every statement still in the block must be scheduled; replacing the statement list would otherwise drop it
+        // from the AST while it stays connected in the EOG.
+        if (done.size != parent.statements.size || parent.statements.any { it !in doneSet }) {
             throw TransformationException(
-                "Incomplete DFG schedule at ${parent.location}: scheduled ${done.size} of ${relevantStatementsInThisBlock.size} statements"
+                "Incomplete DFG schedule at ${parent.location}: scheduled ${done.size} of ${parent.statements.size} statements"
             )
         }
 
+        connectInScheduledOrder(parent, done)
         parent.statementEdges.clear()
         done.forEach { parent.statements.add(it) }
+    }
 
-        val newEntry = TransformationUtil.getEogBorders(parent.statements[0]).entries[0]
+    /**
+     * Reconnects the EOG of [block] so that its statements are evaluated in [schedule] order.
+     *
+     * Inside a block, control passes from each statement to the entry of the next one, and from the last statement to
+     * the block node, which CPG evaluates after the block's statements. Only those edges, and the edges entering the
+     * first statement, are retargeted. Everything else stays: edges inside a statement, including those of nested blocks
+     * that were already sorted, and edges by which a statement leaves the block abruptly, such as a return, a throw, or
+     * a break or continue that targets an enclosing statement. Retargeting reuses the existing edge objects, so their
+     * branch and reachability labels are kept.
+     */
+    private fun connectInScheduledOrder(block: Block, schedule: List<Expression>) {
+        val original = block.statements.toList()
+        if (original.indices.all { original[it] === schedule[it] }) return
 
-        newEntry.prevEOGEdges
-            .filter { it.start === mutationContext.dummyNeighbor }
-            .forEach { TransformationUtil.removeEogEdge(it) }
+        val entries = IdentityHashMap<Node, Node>()
+        original.forEach { entries[it] = TransformationUtil.getEntry(it) }
+        val first = original.first()
+        val firstNodes = SubgraphWalker.flattenAST(first).toIdentitySet()
+        val incoming = entries[first]!!.prevEOGEdges.filter { it.start !in firstNodes }
 
-        // Follow the saved edges rather than treating another parallel edge as the same boundary.
-        incomingBoundaries.asSequence()
-            .filter { it.end !== newEntry }
-            .forEach { edge ->
-                if (edge.end !== dummy) {
-                    throw TransformationException("Missing detached EOG entry at ${parent.location}")
-                }
-                TransformationUtil.retargetEogEdge(edge, newEntry)
+        // Identify every edge before retargeting any: afterwards, a statement no longer precedes its original successor.
+        val passOn = IdentityHashMap<Node, List<EvaluationOrder>>()
+        original.forEachIndexed { index, statement ->
+            val next = original.getOrNull(index + 1)?.let { entries[it] } ?: block
+            passOn[statement] = SubgraphWalker.flattenAST(statement).flatMap { node -> node.nextEOGEdges.filter { it.end === next } }
+        }
+
+        // Sorting must not change which statements can run. Control enters the block at its first statement and reaches
+        // each later statement only if every statement before it completes normally, i.e. keeps an edge to its successor.
+        // Once a statement such as `return` or `if (c) return a; else return b;` fails to complete, every statement after it
+        // in the order is unreachable.
+        fun reachedIn(order: List<Expression>): Map<Node, Boolean> {
+            val reached = IdentityHashMap<Node, Boolean>()
+            var current = incoming.isNotEmpty()
+            for (statement in order) {
+                reached[statement] = current
+                current = current && passOn[statement]!!.isNotEmpty()
             }
+            return reached
+        }
+        // The block node is entered from its last statement, so it is reached only if that statement is reached and completes.
+        fun exitReachedIn(order: List<Expression>, reached: Map<Node, Boolean>): Boolean {
+            val last = order.last()
+            return reached[last]!! && passOn[last]!!.isNotEmpty()
+        }
+        val reachedBefore = reachedIn(original)
+        val reachedAfter = reachedIn(schedule)
+        val exitChanges = exitReachedIn(original, reachedBefore) != exitReachedIn(schedule, reachedAfter)
+        val statementChanges = original.any { reachedBefore[it] != reachedAfter[it] }
+        if (exitChanges || statementChanges) {
+            throw TransformationException("DFG schedule at ${block.location} changes which statements are reachable")
+        }
 
-        val newExit = TransformationUtil.getEogBorders((parent.statements.last())).exits[0]
-        if (exit !== newExit) {
-            newExit.nextEOGEdges
-                .filter { it.end === dummy }
-                .forEach { TransformationUtil.removeEogEdge(it) }
-
-            for ((edge, successor) in outgoingBoundaries) {
-                if (edge.start === exit && edge.end === successor && exit.nextEOGEdges.any { it === edge }) {
-                    continue
-                }
-                val detached = mutationContext.getDetachedIncomingHalf(edge)
-                    ?: throw TransformationException("Missing detached EOG exit at ${parent.location}")
-                TransformationUtil.retargetEogStart(detached, newExit)
-            }
+        incoming.forEach { TransformationUtil.retargetEogEdge(it, entries[schedule.first()]!!) }
+        schedule.forEachIndexed { index, statement ->
+            val next = schedule.getOrNull(index + 1)?.let { entries[it] } ?: block
+            passOn[statement]!!.forEach { TransformationUtil.retargetEogEdge(it, next) }
         }
     }
 

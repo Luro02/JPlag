@@ -643,6 +643,151 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
         assertEquals(callsIn(before), callsIn(after));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void dfgNormalizationKeepsALoopThatPrecedesAnAlreadySortedLoop(boolean allNormalizations) throws Exception {
+        // Sorting the second loop's body moves its declarations; the first loop must then still have an EOG entry.
+        String source = """
+                import java.util.*;
+                class Example {
+                    ArrayList<Integer> gr[];
+                    long a[][];
+                    long dp[][];
+                    void test(int u, int pa) {
+                        if (gr[u].size() == 1) {
+                            dp[u][0] = dp[u][1] = 0L;
+                        }
+                        for (int ch : gr[u]) {
+                            if (ch == pa) continue;
+                            test(ch, u);
+                        }
+                        for (int ch : gr[u]) {
+                            if (ch == pa) continue;
+                            long ans1 = 0;
+                            long ans2 = 0;
+                            ans1 = Math.max(dp[ch][0] + Math.abs(a[u][0] - a[ch][0]), dp[ch][1] + Math.abs(a[u][0] - a[u][1]));
+                            dp[u][0] += ans1;
+                            ans1 = Math.max(dp[ch][0] + Math.abs(a[u][1] - a[ch][0]), dp[ch][1] + Math.abs(a[u][1] - a[u][1]));
+                            dp[u][1] += ans2;
+                        }
+                    }
+                }
+                """;
+        GraphTransformation[] transformations = allNormalizations ? new JavaCpgLanguage().allTransformations() : new GraphTransformation[0];
+        var before = testFunction(translate(source, false, transformations));
+        var after = testFunction(translate(source, true, transformations));
+
+        assertEquals(nodeSignatures(before), nodeSignatures(after));
+        assertEquals(callsIn(before), callsIn(after));
+        assertEogIntegrity(after);
+
+        var loops = ((Block) after.getBody()).getStatements().stream().filter(ForEach.class::isInstance).toList();
+        assertEquals(2, loops.size());
+        assertTrue(
+                SubgraphWalker.INSTANCE.flattenAST(loops.getFirst(), node -> false).stream()
+                        .anyMatch(node -> node instanceof Call call && "test".equals(call.getName().getLocalName())),
+                "The recursive loop must stay before the accumulating loop");
+        for (var loop : loops) {
+            assertEquals(1, TransformationUtil.getEogBorders(loop).getEntries().size(), () -> "Expected one EOG entry for " + loop.getCode());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void dfgNormalizationKeepsEveryLoopConnectedWhenLoopsChangePlace(boolean allNormalizations) throws Exception {
+        // Each loop's counter declaration moves next to its loop, so statements move into the places other statements left.
+        String source = """
+                import java.util.Arrays;
+                class Example {
+                    int test(String[] words) {
+                        int[][] arr = new int[5][words.length];
+                        int i = 0;
+                        for (String s : words) {
+                            arr[0][i] = s.length();
+                            i++;
+                        }
+                        int[] ans = new int[5];
+                        int m = 0;
+                        for (int[] ar : arr) {
+                            ans[m] = ar.length;
+                            m++;
+                        }
+                        return Arrays.stream(ans).max().getAsInt();
+                    }
+                }
+                """;
+        GraphTransformation[] transformations = allNormalizations ? new JavaCpgLanguage().allTransformations() : new GraphTransformation[0];
+        var before = testFunction(translate(source, false, transformations));
+        var after = testFunction(translate(source, true, transformations));
+
+        assertEquals(nodeSignatures(before), nodeSignatures(after));
+        assertEquals(callsIn(before), callsIn(after));
+        assertEogIntegrity(after);
+        for (var loop : nodesOf(after, ForEach.class)) {
+            assertEquals(1, TransformationUtil.getEogBorders(loop).getEntries().size(), () -> "Expected one EOG entry for " + loop.getCode());
+        }
+    }
+
+    @Test
+    void dfgNormalizationKeepsTheReturnsAfterAnEmptyLoopReachable() throws Exception {
+        var function = testFunction(translate("""
+                class Example {
+                    static class Node {
+                        Node next;
+                        int value;
+                    }
+                    Node first;
+                    int test(int index) {
+                        Node node;
+                        int i;
+                        for (i = 0, node = first; i < index && node != null; i++, node = node.next);
+                        if (node == null) {
+                            return -1;
+                        } else
+                            return node.value;
+                    }
+                }
+                """, true));
+
+        var reachable = reachableFromEntry(function);
+        var returns = nodesOf(function, Return.class).stream().filter(statement -> statement.getLocation() != null).toList();
+        assertEquals(2, returns.size());
+        assertTrue(reachable.containsAll(returns), "Both explicit returns must stay reachable");
+    }
+
+    @Test
+    void dfgNormalizationKeepsBranchLabelsOfAReorderedNestedBlock() throws Exception {
+        // The independent call moves to the front of the then block, so the edge entering that block is retargeted.
+        var function = testFunction(translate("""
+                class Example {
+                    static int test(int[] values) {
+                        int total = 0;
+                        for (int value : values) {
+                            if (value > 0) {
+                                int doubled = value * 2;
+                                System.out.println(value);
+                                total += doubled;
+                            } else {
+                                total -= value;
+                            }
+                        }
+                        return total;
+                    }
+                }
+                """, true));
+        assertEogIntegrity(function);
+
+        var ifElse = nodesOf(function, IfElse.class).getFirst();
+        var thenBlock = (Block) ifElse.getThenStatement();
+        assertInstanceOf(Call.class, thenBlock.getStatements().getFirst(), "The call should have been scheduled first");
+        for (boolean branch : new boolean[] {true, false}) {
+            AstNode target = branch ? thenBlock.getStatements().getFirst() : ((Block) ifElse.getElseStatement()).getStatements().getFirst();
+            var labeled = ifElse.getCondition().getNextEOGEdges().stream().filter(edge -> Boolean.valueOf(branch).equals(edge.getBranch())).toList();
+            assertEquals(1, labeled.size());
+            assertSame(TransformationUtil.getEntry(target), labeled.getFirst().getEnd());
+        }
+    }
+
     static Stream<Arguments> blockEndingJumps() {
         // Before a throw, only an effect that outlives it matters, so that case writes a field instead of the local.
         return Stream.of(Arguments.of("found = value;", "break;", Break.class), Arguments.of("found = value;", "continue;", Continue.class),
@@ -811,6 +956,11 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
 
     private static List<String> callsIn(Function function) {
         return SubgraphWalker.INSTANCE.flattenAST(function, node -> false).stream().filter(Call.class::isInstance).map(Node::getCode).toList();
+    }
+
+    private static List<String> nodeSignatures(Function function) {
+        return SubgraphWalker.INSTANCE.flattenAST(function, node -> false).stream()
+                .map(node -> node.getClass().getSimpleName() + ":" + node.getCode()).sorted().toList();
     }
 
     private static <T extends Node> List<T> nodesOf(Function function, Class<T> type) {
