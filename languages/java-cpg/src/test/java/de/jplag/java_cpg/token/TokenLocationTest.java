@@ -1,7 +1,9 @@
 package de.jplag.java_cpg.token;
 
 import static de.jplag.SharedTokenType.FILE_END;
+import static de.jplag.java_cpg.token.CpgTokenType.ASSIGNMENT;
 import static de.jplag.java_cpg.token.CpgTokenType.CASE_STATEMENT;
+import static de.jplag.java_cpg.token.CpgTokenType.CONSTRUCTOR_CALL;
 import static de.jplag.java_cpg.token.CpgTokenType.ENUM_DECL_END;
 import static de.jplag.java_cpg.token.CpgTokenType.ENUM_ELEMENT;
 import static de.jplag.java_cpg.token.CpgTokenType.FIELD_DECL;
@@ -111,6 +113,97 @@ class TokenLocationTest {
         for (Token token : elements) {
             assertEquals(resource("DeclarationBoundaries.java"), token.getFile());
         }
+    }
+
+    /**
+     * Explicit {@code super(...)} and {@code this(...)} calls are tokenized at their own statements. The CPG frontend used
+     * to create them without a source location, which rejected the whole submission.
+     * @param normalize whether normalization is enabled
+     * @param directory temporary fixture directory
+     * @throws Exception if the fixture cannot be written or parsed
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void explicitConstructorCallsCoverTheirStatement(boolean normalize, @TempDir Path directory) throws Exception {
+        Path file = directory.resolve("Square.java");
+        Files.writeString(file, """
+                class Shape {
+                    Shape(int width, int height) {
+                    }
+                }
+                class Square extends Shape {
+                    Square(int size) {
+                        super(size, size);
+                    }
+                    Square() {
+                        this(1);
+                    }
+                }
+                """);
+        var tokens = new JavaCpgLanguage().parse(Set.of(file), normalize);
+
+        var calls = tokens.stream().filter(token -> token.getType() == CONSTRUCTOR_CALL).map(TokenTestSupport::sourceOf).sorted().toList();
+        assertEquals(List.of("super(size, size);", "this(1);"), calls);
+    }
+
+    /**
+     * A compact record constructor keeps the token of its written assignment. The field assignments that the CPG frontend
+     * synthesizes for it have no source text and therefore no token.
+     * @param normalize whether normalization is enabled
+     * @param directory temporary fixture directory
+     * @throws Exception if the fixture cannot be written or parsed
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void compactConstructorTokenizesOnlyWrittenStatements(boolean normalize, @TempDir Path directory) throws Exception {
+        Path file = directory.resolve("Team.java");
+        Files.writeString(file, """
+                import java.util.ArrayList;
+                import java.util.List;
+                record Team(String name, List<String> members) {
+                    Team {
+                        members = new ArrayList<>(members);
+                    }
+                }
+                """);
+        var tokens = new JavaCpgLanguage().parse(Set.of(file), normalize);
+
+        assertEquals("members = new ArrayList<>(members);", sourceOf(uniqueToken(tokens, ASSIGNMENT)));
+    }
+
+    /**
+     * An enum constant with arguments yields its element token at the name and a constructor call at the argument list, so
+     * the two tokens cover different source text. Tokens inside the arguments, such as a lambda, are kept.
+     * @param normalize whether normalization is enabled
+     * @param directory temporary fixture directory
+     * @throws Exception if the fixture cannot be written or parsed
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void enumConstantArgumentsFormTheConstructorCall(boolean normalize, @TempDir Path directory) throws Exception {
+        Path file = directory.resolve("Enums.java");
+        Files.writeString(file, """
+                import java.util.function.IntUnaryOperator;
+                enum Direction {
+                    UP(0, -1), DOWN(0, /* down */ 1);
+                    final int dx, dy;
+                    Direction(int dx, int dy) { this.dx = dx; this.dy = dy; }
+                }
+                enum Operation {
+                    NEGATE(value -> {
+                        return -value;
+                    });
+                    final IntUnaryOperator function;
+                    Operation(IntUnaryOperator function) { this.function = function; }
+                }
+                """);
+        var tokens = new JavaCpgLanguage().parse(Set.of(file), normalize);
+
+        var elements = tokens.stream().filter(token -> token.getType() == ENUM_ELEMENT).map(TokenTestSupport::sourceOf).sorted().toList();
+        assertEquals(List.of("DOWN", "NEGATE", "UP"), elements);
+        var calls = tokens.stream().filter(token -> token.getType() == CONSTRUCTOR_CALL).map(TokenTestSupport::sourceOf).sorted().toList();
+        assertEquals(List.of("(0, -1)", "(0, /* down */ 1)", "(value -> {\n        return -value;\n    })"), calls);
+        assertEquals("value ->", sourceOf(uniqueToken(tokens, LAMBDA_EXPRESSION)).stripTrailing());
     }
 
     /**

@@ -46,7 +46,7 @@ public final class CpgToken extends Token {
      * @param node the represented {@link AstNode}
      * @param isEndToken true iff the token represents the end of a block
      * @param identity the detached correlation identity, if known
-     * @return the token, or empty for an implicit declaration
+     * @return the token, or empty for a node without source text
      */
     static Optional<CpgToken> fromNode(TokenType type, AstNode node, boolean isEndToken, String identity) {
         return fromNode(type, node, isEndToken, identity, Function.identity());
@@ -57,8 +57,10 @@ public final class CpgToken extends Token {
         PhysicalLocation location = node.getLocation();
 
         if (Objects.isNull(location)) {
-            if (node instanceof Declaration) {
-                // implicit node, e.g., declaration of API classes - we do not want tokens for those.
+            // Nodes without source text get no token: declarations inferred for API classes, and statements the frontend
+            // synthesizes and marks implicit, such as the field assignments of a compact record constructor. Any other
+            // node without a location is a frontend defect and rejects the submission instead of silently losing code.
+            if (node instanceof Declaration || node.isImplicit()) {
                 return Optional.empty();
             }
 
