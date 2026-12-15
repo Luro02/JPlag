@@ -22,6 +22,15 @@ class ControlFlow {
         }
     }
 
+    int switchExpression(int operation, int value) {
+        return switch (operation) {
+            case 1 -> Integer.reverse(value);
+            default -> {
+                yield Integer.bitCount(value);
+            }
+        };
+    }
+
     void nestedCalls(String text) {
         System.out.println(new StringBuilder(text.trim()).append(text.strip()).toString());
     }

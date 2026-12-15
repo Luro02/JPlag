@@ -1,6 +1,7 @@
 package de.jplag.java_cpg.token;
 
 import static de.jplag.java_cpg.token.CpgTokenType.ASSIGNMENT;
+import static de.jplag.java_cpg.token.CpgTokenType.BREAK;
 import static de.jplag.java_cpg.token.CpgTokenType.CASE_STATEMENT;
 import static de.jplag.java_cpg.token.CpgTokenType.CATCH_CLAUSE_BEGIN;
 import static de.jplag.java_cpg.token.CpgTokenType.CATCH_CLAUSE_END;
@@ -95,6 +96,8 @@ class TokenTraversalTest {
                 types(tokensInMethod(tokens, "synchronizedBlock")), "Synchronized tokens enclose body");
         assertEquals(List.of(SWITCH_STATEMENT, SWITCH_BLOCK_START, CASE_STATEMENT, RETURN, DEFAULT_STATEMENT, RETURN, SWITCH_BLOCK_END),
                 types(tokensInMethod(tokens, "switchReturns")), "Returning switch retains block markers");
+        assertEquals(List.of(RETURN, SWITCH_STATEMENT, SWITCH_BLOCK_START, CASE_STATEMENT, METHOD_CALL, DEFAULT_STATEMENT, BREAK, METHOD_CALL,
+                SWITCH_BLOCK_END), types(tokensInMethod(tokens, "switchExpression")), "Switch expression keeps its arms and yield");
     }
 
     /**
