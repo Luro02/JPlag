@@ -4,11 +4,13 @@ import de.fraunhofer.aisec.cpg.TranslationContext
 import de.fraunhofer.aisec.cpg.TranslationResult
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.declarations.*
-import de.fraunhofer.aisec.cpg.graph.edge.Properties
-import de.fraunhofer.aisec.cpg.graph.statements.*
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.*
+import de.fraunhofer.aisec.cpg.graph.declarations.Function
+import de.fraunhofer.aisec.cpg.graph.edges.flows.Dataflow
+import de.fraunhofer.aisec.cpg.graph.expressions.*
 import de.fraunhofer.aisec.cpg.graph.types.IncompleteType
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker
+import de.fraunhofer.aisec.cpg.helpers.identitySetOf
+import de.fraunhofer.aisec.cpg.helpers.toIdentitySet
 import de.fraunhofer.aisec.cpg.passes.EvaluationOrderGraphPass
 import de.fraunhofer.aisec.cpg.passes.TranslationResultPass
 import de.fraunhofer.aisec.cpg.passes.configuration.DependsOn
@@ -55,11 +57,13 @@ class DfgSortPass(ctx: TranslationContext) : TranslationResultPass(ctx) {
 
 private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
     private var state: State = State()
-    private var stateSafe: MutableMap<Node, State?> = HashMap()
-    private val assignments: MutableMap<Pair<Expression, ValueDeclaration>, Assignment> = HashMap()
+    // Distinct nodes can be equal (e.g. two blocks with the same source location after a loop conversion), so the
+    // sorter's node collections compare nodes by identity. The variable state (State) is the exception.
+    private var stateSafe: MutableMap<Node, State?> = IdentityHashMap()
+    private val assignments = IdentityHashMap<Expression, IdentityHashMap<ValueDeclaration, Assignment>>()
     private val logger: Logger = LoggerFactory.getLogger(DfgSortPass::class.java)
 
-    fun sort(tu: TranslationUnitDeclaration, afterFunction: () -> Unit) {
+    fun sort(tu: TranslationUnit, afterFunction: () -> Unit) {
         val functions = tu.functions.filter { it.body != null && it.name.localName.isNotEmpty() }
         functions.forEach {
             calculateVariableDependencies(it)
@@ -67,7 +71,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
         }
     }
 
-    private fun calculateVariableDependencies(root: FunctionDeclaration) {
+    private fun calculateVariableDependencies(root: Function) {
         logger.debug("Analyze %s".format(desc(root)))
 
         val childNodes = SubgraphWalker.flattenAST(root.body)
@@ -78,7 +82,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
 
         val analysisEndpoints = getAnalysisEndpoints(childNodes)
         state = State()
-        stateSafe = HashMap()
+        stateSafe = IdentityHashMap()
 
         /*
          * handle() sets DFG edges between assignments and references of the same variable
@@ -106,171 +110,183 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
         /*
          * Determines statements that must be kept, and in order relative to one another.
          */
-        val essentialNodesOut = mutableListOf<Statement>()
-        extractEssentialNodes(root.body as Statement, essentialNodesOut)
+        val essentialNodesOut = mutableListOf<Expression>()
+        extractEssentialNodes(root.body as Expression, essentialNodesOut)
         essentialNodesOut.sortBy { it.location?.region }
+        val essentialNodeSet = essentialNodesOut.toIdentitySet()
 
         /*
          * Determines statements on which essential statements are DFG-dependent.
          */
+        val movableStatementSet = movableStatements.toIdentitySet()
         val relevantStatements = extractRelevantStatements(essentialNodesOut, parentInfo)
-        relevantStatements.removeIf { it !in movableStatements }
+            .filter { it in movableStatementSet }
+        val relevantStatementSet = relevantStatements.toIdentitySet()
 
-        removeIrrelevantStatements(relevantStatements, movableStatements, parentInfo)
+        removeIrrelevantStatements(relevantStatementSet, movableStatements, parentInfo)
 
 
         /*
          *  Sets DFG edges between statements that contain dfg-related statements in inner blocks
          *  e.g. DeclarationStatement --> WhileStatement using the declared variable
          */
-        extractTransitiveDependencies(relevantStatements, parentInfo)
+        // A tracked edge is marked for the loop. Its value records whether it also represents an ordinary dependency.
+        val loopEdges = IdentityHashMap<Dataflow, Boolean>()
+        extractTransitiveDependencies(relevantStatements, relevantStatementSet, parentInfo, loopEdges)
 
         // loop dependencies are only needed to determine relevant statements, but disturb the reordering
         relevantStatements.forEach {
             it.prevDFGEdges.removeIf { edge ->
-                relevantStatements.indexOf(edge.start) == -1 || edge.getProperty(
-                    Properties.NAME
-                ).toString().contains("loop")
+                edge.start !in relevantStatementSet || loopEdges[edge] == false
             }
             it.nextDFGEdges.removeIf { edge ->
-                relevantStatements.indexOf(edge.end) == -1 || edge.getProperty(Properties.NAME).toString()
-                    .contains("loop")
+                edge.end !in relevantStatementSet || loopEdges[edge] == false
             }
         }
 
-        reorderStatements(essentialNodesOut, relevantStatements, parentInfo, root.body as Block)
+        reorderStatements(essentialNodeSet, relevantStatements, parentInfo, root.body as Block)
 
     }
 
     private fun getAnalysisEndpoints(nodes: List<Node>): List<Node> {
-        val endpoints = nodes.filter { it is ReturnStatement || TransformationUtil.isThrow(it) }
+        val endpoints = nodes.filter { it is Return || it is Throw }
 
         // CPG 8.3.0 leaves assertion messages on separate EOG paths, unreachable backwards from returns.
         // Start at their exits so conditional message operands are visited as well.
-        val assertionMessageExits = nodes.filterIsInstance<AssertStatement>().mapNotNull { it.message }
+        val assertionMessageExits = nodes.filterIsInstance<Assert>().mapNotNull { it.message }
             .flatMap { TransformationUtil.getEogBorders(it).exits }
         return endpoints + assertionMessageExits
     }
 
     private fun extractTransitiveDependencies(
-        relevantStatements: MutableList<Node>,
+        relevantStatements: List<Node>,
+        relevantStatementSet: Set<Node>,
         parentInfo: MutableMap<Node, ParentInfo>,
+        loopEdges: IdentityHashMap<Dataflow, Boolean>,
     ) {
         val depth = { node: Node -> parentInfo[node]?.depth ?: 0 }
         val parent = { node: Node -> parentInfo[node]?.parent ?: node }
 
-        val dfgEdges = relevantStatements.filterIsInstance<Statement>()
+        val dfgEdges = relevantStatements.filterIsInstance<Expression>()
             .flatMap { statement -> statement.prevDFGEdges }
-            .filter { edge -> edge.start in relevantStatements }
-            .filter { edge -> edge.end in relevantStatements }
+            .filter { edge -> edge.start in relevantStatementSet && edge.end in relevantStatementSet }
 
         dfgEdges.forEach { edge ->
             val dfgPredecessor = edge.start
             val statement = edge.end
 
-            val (predBlock, stmtBlock, name) = getSiblingAncestors(dfgPredecessor, statement, depth, parent)
+            val (predBlock, stmtBlock) = getSiblingAncestors(dfgPredecessor, statement, depth, parent)
 
             // no self-dependencies
-            if (predBlock == stmtBlock) return@forEach
+            if (predBlock === stmtBlock) return@forEach
 
-            if (stmtBlock is ReturnStatement || statementBefore(predBlock, stmtBlock, parent)) {
-                if (stmtBlock in predBlock.nextDFG) return@forEach
+            if (stmtBlock is Return || statementBefore(predBlock, stmtBlock, parent)) {
+                if (predBlock.nextDFGEdges.any { it.end === stmtBlock }) return@forEach
                 // write-read dependency
-                predBlock.addNextDFG(stmtBlock)
+                predBlock.nextDFGEdges.add(stmtBlock)
             } else {
-                if (stmtBlock !in predBlock.nextDFG) {
+                if (predBlock.nextDFGEdges.none { it.end === stmtBlock }) {
                     // this edge shows that the value reaches the next iteration
-                    predBlock.addNextDFG(stmtBlock)
+                    predBlock.nextDFGEdges.add(stmtBlock)
                 }
                 // Mark the lifted edges, including duplicates, so they cannot leave a cycle in the schedule.
                 predBlock.nextDFGEdges.filter { it.end === stmtBlock }
-                    .forEach { it.addProperty(Properties.NAME, "loop$name") }
-                // read-write dependency
-                stmtBlock.addNextDFG(predBlock)
+                    .forEach { loopEdges[it] = false }
+
+                // CPG coalesces equal edges. Keep this ordinary dependency even if a loop edge already occupies its slot.
+                val ordinary = Dataflow(stmtBlock, predBlock)
+                if (!stmtBlock.nextDFGEdges.add(ordinary)) {
+                    val retained = stmtBlock.nextDFGEdges.first { it == ordinary }
+                    if (loopEdges.containsKey(retained)) {
+                        loopEdges[retained] = true
+                    }
+                }
             }
         }
     }
 
     private fun analyzeDfg(
         variableData: MutableMap<Declaration, VariableData>,
-        movableStatements: List<Statement>,
+        movableStatements: List<Expression>,
         parentInfo: MutableMap<Node, ParentInfo>,
     ) {
 
         val depth = { node: Node -> parentInfo[node]?.depth ?: 0 }
 
-        val subtreeNodes = movableStatements.associateWith { SubgraphWalker.flattenAST(it) }
+        // Loop bodies can appear more than once in the movable statements list.
+        val subtreeNodes = IdentityHashMap<Node, List<Node>>()
+        movableStatements.forEach { statement ->
+            subtreeNodes.computeIfAbsent(statement) { SubgraphWalker.flattenAST(statement) }
+        }
 
-        val allReferences = variableData.values
-            .flatMap { it.assignments.toMutableList().let { lst -> lst.addAll(it.references); lst } }
+        val allReferences = variableData.values.flatMap { it.assignments + it.references }
 
-        val referenceParentStatement = allReferences
-            .associateWith { ref ->
-                // find parent statement with the greatest depth -> immediate parent statement
-                val parentStatements = movableStatements.filter { subtreeNodes[it]?.contains(ref) ?: false }
-                val immediateParent = parentStatements.maxByOrNull { depth(it) }
-                immediateParent
+        val referenceParentStatement =
+            allReferences.associateWithTo(IdentityHashMap<Node, Expression?>()) { reference ->
+                // Keep the deepest movable owner of this exact reference or assignment.
+                movableStatements.filter { subtreeNodes[it]?.any { child -> child === reference } == true }
+                    .maxByOrNull { depth(it) }
             }
 
-        for (statement: Statement in movableStatements) {
+        for (statement: Expression in movableStatements) {
 
             val childReferences = getImmediateChildReferences(statement, subtreeNodes)
 
             // map to assignments/declarations/... where current value might be set
+            val seenDependencies = identitySetOf<Node>()
             val valueDependencies = childReferences.flatMap { it.prevDFG }
                 //only references to values, not methods
-                .filterNot { it is MethodDeclaration }
-                .distinct()
+                .filter { it !is Method && seenDependencies.add(it) }
                 //only local variables, not class members etc.
                 .filter { assignment -> isLocal(assignment, statement) }
 
             // map to movable statements that contain these value definitions
             val dependentStatements = valueDependencies.flatMap { dfgPredecessor ->
                 when (dfgPredecessor) {
-                    is ParameterDeclaration -> listOf(dfgPredecessor)
-                    is AssignExpression -> {
+                    is Parameter -> listOf(dfgPredecessor)
+                    is Assign -> {
                         // Inner assignments cannot move independently of an opaque statement.
                         val owner = referenceParentStatement[dfgPredecessor]
-                        listOf(if (owner is SwitchStatement || owner is SynchronizedStatement) owner else dfgPredecessor)
+                        listOf(if (owner is Switch || owner is Synchronized) owner else dfgPredecessor)
                     }
 
-                    is FieldDeclaration -> listOf()
+                    is Field -> listOf()
                     else -> listOfNotNull(referenceParentStatement[dfgPredecessor])
                     // but no self-dependencies
 
                 }
-            }.filterNot { it == statement }
+            }.filterNot { it === statement }
 
             dependentStatements
                 .forEach { dfgPredecessor ->
-                    dfgPredecessor.addNextDFG(statement)
+                    dfgPredecessor.nextDFGEdges.add(statement)
                 }
         }
 
     }
 
     private fun getImmediateChildReferences(
-        statement: Statement,
-        subtreeNodes: Map<Statement, List<Node>>,
+        statement: Expression,
+        subtreeNodes: Map<Node, List<Node>>,
     ): List<Node> {
         val statements: List<Node?> = when (statement) {
-            is WhileStatement -> listOf(statement.condition)
-            is DoStatement -> listOf(statement.condition)
-            is IfStatement -> listOf(statement.condition)
-            is ForStatement -> listOf(
+            is While -> listOf(statement.condition)
+            is DoWhile -> listOf(statement.condition)
+            is IfElse -> listOf(statement.condition)
+            is For -> listOf(
                 statement.initializerStatement,
                 statement.condition,
                 statement.iterationStatement
             )
 
-            is ForEachStatement -> listOf(statement.iterable, statement.variable)
+            is ForEach -> listOf(statement.iterable, statement.variable)
 
-            is TryStatement -> statement.resources
+            is Try -> statement.resources
             else -> listOf(statement)
         }
 
         return statements.filterNotNull().flatMap { subtreeNodes[it] ?: listOf() }
-            .filter { it is Reference || it is AssignExpression }
+            .filter { it is Reference || it is Assign }
     }
 
     private fun getSiblingAncestors(
@@ -278,13 +294,11 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
         statement: Node,
         depth: (Node) -> Int,
         parent: (Node) -> Node,
-    ): Triple<Node, Node, String> {
+    ): Pair<Node, Node> {
         var predBlock: Node = dfgPredecessor
         var stmtBlock: Node = statement
-        var name = "Dependency"
         if (!sameBlock(predBlock, stmtBlock)) {
             //find common ancestor, create transitive dependency
-            name = "transitive$name($dfgPredecessor,$statement)"
             while (true) {
                 val diff = depth(predBlock) - depth(stmtBlock)
 
@@ -292,7 +306,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                     predBlock = parent(predBlock)
                 } else if (diff <= -1) {
                     stmtBlock = parent(stmtBlock)
-                } else if (parent(predBlock) != parent(stmtBlock)) {
+                } else if (parent(predBlock) !== parent(stmtBlock)) {
                     predBlock = parent(predBlock)
                     stmtBlock = parent(stmtBlock)
                 } else {
@@ -301,14 +315,14 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
 
             }
         }
-        return Triple(predBlock, stmtBlock, name)
+        return Pair(predBlock, stmtBlock)
     }
 
     private fun statementBefore(a: Node, b: Node, parent: (Node) -> Node): Boolean {
         val block = parent(a)
         if (block is Block && block === parent(b)) {
             // Transformed siblings may have overlapping source regions that no longer reflect execution order.
-            return block.statements.indexOf(a) < block.statements.indexOf(b)
+            return block.statements.indexOfFirst { it === a } < block.statements.indexOfFirst { it === b }
         }
         if (a.location == null || b.location == null) {
             return eogBefore(a, b)
@@ -317,48 +331,46 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
     }
 
     private fun eogBefore(a: Node, b: Node): Boolean {
-        val walker = SubgraphWalker.IterativeGraphWalker()
-        walker.strategy = Strategy::EOG_FORWARD
+        val walker = SubgraphWalker.IterativeGraphWalker(Strategy::EOG_FORWARD)
         var found = false
-        walker.registerOnNodeVisit { node, _ -> if (node == b) found = true }
+        walker.registerOnNodeVisit { node, _ -> if (node === b) found = true }
         walker.iterate(a)
         return found
     }
 
-    private fun sameBlock(a: Node, b: Node) = a.scope == b.scope
+    // Scope equality compares AST owners structurally, even when they are different blocks.
+    private fun sameBlock(a: Node, b: Node) = a.scope === b.scope
 
     class ParentInfo(val parent: Node, val depth: Int)
 
     private fun removeIrrelevantStatements(
-        relevantStatements: Collection<Node>,
-        statements: List<Statement>,
+        relevantStatementSet: Set<Node>,
+        statements: List<Expression>,
         parentInfo: MutableMap<Node, ParentInfo>,
     ) {
-        val irrelevantStatements = statements.filter { it !in relevantStatements }
-            .filter { parentInfo[it]?.parent is Block }
-            .distinct()
+        val seen = identitySetOf<Node>()
+        val irrelevantStatements = statements.filter {
+            it !in relevantStatementSet && parentInfo[it]?.parent is Block && seen.add(it)
+        }
 
         irrelevantStatements.forEach {
             val block = parentInfo[it]?.parent as Block
-            val index = block.statements.indexOf(it)
-            val cpgNthEdge: CpgNthEdge<Block, Statement> = CpgNthEdge(BLOCK__STATEMENTS, index)
+            val index = block.statements.indexOfFirst { statement -> statement === it }
+            val cpgNthEdge: CpgNthEdge<Block, Expression> = CpgNthEdge(BLOCK__STATEMENTS, index)
+            // The declaration's AST slot is the only removable membership; scope symbols remain registered.
             RemoveOperation.apply(block, it, cpgNthEdge, true, mutationContext)
-            if (it is DeclarationStatement) {
-                val deletedVariables = it.declarations.filterIsInstance<VariableDeclaration>()
-                block.localEdges.removeIf { it.end in deletedVariables }
-            }
         }
 
     }
 
-    private fun getBlocks(statement: Statement): List<Block> {
+    private fun getBlocks(statement: Expression): List<Block> {
         val statements = when (statement) {
             is Block -> listOf(statement)
-            is DoStatement -> listOfNotNull(statement.statement)
-            is WhileStatement -> listOfNotNull(statement.statement)
-            is ForStatement -> listOfNotNull(statement.statement)
-            is ForEachStatement -> listOfNotNull(statement.statement)
-            is IfStatement ->
+            is DoWhile -> listOfNotNull(statement.statement)
+            is While -> listOfNotNull(statement.statement)
+            is For -> listOfNotNull(statement.statement)
+            is ForEach -> listOfNotNull(statement.statement)
+            is IfElse ->
                 listOfNotNull(statement.thenStatement, statement.elseStatement)
 
             else -> listOf(statement)
@@ -367,8 +379,8 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
     }
 
     private fun reorderStatements(
-        essentialNodesOut: MutableList<Statement>,
-        relevantStatements: MutableList<Node>,
+        essentialNodeSet: Set<Node>,
+        relevantStatements: List<Node>,
         parentMap: MutableMap<Node, ParentInfo>,
         parent: Block,
     ) {
@@ -377,31 +389,39 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
 
         // save entry point to keep EOG graph intact at the end
         val entry = TransformationUtil.getEogBorders(parent.statements[0]).entries[0]
-        val eogPred = TransformationUtil.getEntryEdges(parent, entry)
-            .map { it.start }
+        val dummy = mutationContext.dummyNeighbor
+        val incomingBoundaries = TransformationUtil.getEntryEdges(parent, entry).filterNot { it.start === dummy }
 
         val exit = TransformationUtil.getEogBorders(parent.statements.last()).exits[0]
-        val eogSucc = TransformationUtil.getExitEdges(parent, listOf(exit))
-            .map { it.end }
+        val outgoingBoundaries = TransformationUtil.getExitEdges(parent, listOf(exit))
+            .filterNot { it.end === dummy }
+            .map { it to it.end }
 
-        val worklist = mutableListOf<Statement>()
-        val done = mutableListOf<Statement>()
+        val worklist = mutableListOf<Expression>()
+        val done = mutableListOf<Expression>()
+        val doneSet = identitySetOf<Node>()
 
-        val relevantStatementsInThisBlock =
-            relevantStatements.filter { parentMap[it]?.let { it.parent == parent } == true }
-        val allSuccessorsDone: (Node) -> Boolean = {
-            it.nextDFG.none { e ->
-                e !in done &&
-                        relevantStatementsInThisBlock.indexOf(e) >= 0
-            }
+        val relevantStatementsInThisBlock = relevantStatements.filter { parentMap[it]?.parent === parent }
+        val blockStatementSet = relevantStatementsInThisBlock.toIdentitySet()
+
+        // Candidates enter the worklist in DFG edge iteration order, which can differ between runs. Their position in the
+        // block before this reordering is the final tie-breaker, so equally ranked statements keep their relative order.
+        val originalPosition = IdentityHashMap<Node, Int>()
+        parent.statements.forEachIndexed { index, statement -> originalPosition[statement] = index }
+        val positionInBlock: (Node) -> Int = { statement ->
+            originalPosition[statement]
+                ?: throw TransformationException("Scheduled statement is not part of its block at ${parent.location}")
+        }
+        val allSuccessorsDone: (Node) -> Boolean = { statement ->
+            statement.nextDFG.none { it in blockStatementSet && it !in doneSet }
         }
         relevantStatementsInThisBlock
             .filter(allSuccessorsDone)
-            .map { it as Statement }
+            .map { it as Expression }
             .let { them -> worklist.addAll(them) }
 
         while (worklist.isNotEmpty()) {
-            worklist.sortWith(compareStatement(essentialNodesOut))
+            worklist.sortWith(compareStatement(essentialNodeSet, positionInBlock))
             val element = worklist.removeLast()
             if (!allSuccessorsDone(element)) {
                 continue
@@ -416,33 +436,37 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 }
             }
             done.add(0, element)
+            doneSet.add(element)
             if (isBlockStatement(element)) {
                 val innerBlocks = getBlocks(element)
                 innerBlocks.forEach {
-                    reorderStatements(essentialNodesOut, relevantStatements, parentMap, it)
+                    reorderStatements(essentialNodeSet, relevantStatements, parentMap, it)
                 }
             }
 
+            val seenPredecessors = identitySetOf<Node>()
             val newElements =
                 element.prevDFG
                     .asSequence()
-                    .distinct()
-                    .filter { it !in done && relevantStatementsInThisBlock.indexOf(it) >= 0 && it !in worklist }
+                    .filter { seenPredecessors.add(it) }
+                    .filter { predecessor ->
+                        predecessor in blockStatementSet && predecessor !in doneSet && worklist.none { it === predecessor }
+                    }
                     .filter(allSuccessorsDone)
-                    .map { it as Statement }
+                    .map { it as Expression }
                     .toList()
             worklist.addAll(newElements)
 
         }
 
-        if (done.size != relevantStatementsInThisBlock.size || !done.containsAll(relevantStatementsInThisBlock)) {
+        if (done.size != relevantStatementsInThisBlock.size || relevantStatementsInThisBlock.any { it !in doneSet }) {
             throw TransformationException(
                 "Incomplete DFG schedule at ${parent.location}: scheduled ${done.size} of ${relevantStatementsInThisBlock.size} statements"
             )
         }
 
         parent.statementEdges.clear()
-        done.forEach { parent.addStatement(it) }
+        done.forEach { parent.statements.add(it) }
 
         val newEntry = TransformationUtil.getEogBorders(parent.statements[0]).entries[0]
 
@@ -450,74 +474,76 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
             .filter { it.start === mutationContext.dummyNeighbor }
             .forEach { TransformationUtil.removeEogEdge(it) }
 
-        //rebuild EOG edges into the block
-        eogPred.filterNot { it === mutationContext.dummyNeighbor }
-            .filterNot { TransformationUtil.isEogSuccessor(it, newEntry) }
-            .forEach {
-                val edge = it.nextEOGEdges.find { e -> e.end === mutationContext.dummyNeighbor }!!
+        // Follow the saved edges rather than treating another parallel edge as the same boundary.
+        incomingBoundaries.asSequence()
+            .filter { it.end !== newEntry }
+            .forEach { edge ->
+                if (edge.end !== dummy) {
+                    throw TransformationException("Missing detached EOG entry at ${parent.location}")
+                }
                 TransformationUtil.retargetEogEdge(edge, newEntry)
             }
 
-        //rebuild EOG edges out of the block
         val newExit = TransformationUtil.getEogBorders((parent.statements.last())).exits[0]
-        if (exit != newExit) {
+        if (exit !== newExit) {
             newExit.nextEOGEdges
-                .filter { it.end === mutationContext.dummyNeighbor }
+                .filter { it.end === dummy }
                 .forEach { TransformationUtil.removeEogEdge(it) }
 
-            eogSucc.filter { succ -> !TransformationUtil.isEogSuccessor(exit, succ) }
-                .forEach {
-                    val edge = it.prevEOGEdges.find { e -> e.start === mutationContext.dummyNeighbor }!!
-                    edge.start = newExit
-                    newExit.addNextEOG(edge)
+            for ((edge, successor) in outgoingBoundaries) {
+                if (edge.start === exit && edge.end === successor && exit.nextEOGEdges.any { it === edge }) {
+                    continue
                 }
+                val detached = mutationContext.getDetachedIncomingHalf(edge)
+                    ?: throw TransformationException("Missing detached EOG exit at ${parent.location}")
+                TransformationUtil.retargetEogStart(detached, newExit)
+            }
         }
     }
 
     private fun extractRelevantStatements(
-        essentialNodesOut: MutableList<Statement>,
+        essentialNodesOut: List<Expression>,
         parentInfo: MutableMap<Node, ParentInfo>,
-    ): MutableList<Node> {
-        val relevantNodes: MutableSet<Node> = mutableSetOf()
+    ): List<Node> {
+        // Equal source regions retain discovery order; membership uses identity so equal nodes stay distinct.
+        val relevantNodes = mutableListOf<Node>()
+        val seen = identitySetOf<Node>()
+        val recordNode: (Node) -> Unit = { node -> if (seen.add(node)) relevantNodes.add(node) }
 
         // block statements may have non-essential incoming dfg edges
-        worklist(
-            essentialNodesOut.filter { !isBlockStatement(it) },
-            { relevantNodes.add(it) },
-            { it.prevDFG.filterIsInstance<Statement>() },
-            succFilter = { it, _ -> it !in relevantNodes && it !is Block }
-        )
+        worklist<Node, Unit>(essentialNodesOut.filterNot(::isBlockStatement), recordNode, { node ->
+            node.prevDFG.filter { it is Expression && it !is Block && it !in seen }
+        })
 
         // block statements containing relevant nodes are relevant by extension
-        worklist(
-            relevantNodes.map { parentInfo[it]?.parent }.distinct().filterNotNull(),
-            { relevantNodes.add(it) },
-            { parentInfo[it]?.parent.let { parent -> if (parent == null) listOf() else listOf(parent) } },
-            succFilter = { node: Node, _: Boolean -> node is Statement }
-        )
+        val seenParents = identitySetOf<Node>()
+        val parents = relevantNodes.mapNotNull { parentInfo[it]?.parent }.filter { seenParents.add(it) }
+        worklist(parents, recordNode, { node ->
+            val parent = parentInfo[node]?.parent
+            if (parent is Expression) listOf(parent) else emptyList()
+        })
 
-        return relevantNodes.sortedBy { it.location?.region }.toMutableList()
+        return relevantNodes.sortedBy { it.location?.region }
     }
 
     private fun <T, R> worklist(
         initList: List<T>, f: (T) -> R, successors: (T) -> Collection<T>?,
         succFilter: (T, R) -> Boolean = { _: T, _: R -> true },
     ) {
-        val worklist = mutableListOf<T>()
-        worklist.addAll(initList)
-        while (worklist.isNotEmpty()) {
-            val el: T = worklist.removeAt(0)
+        val pending = initList.toMutableList()
+        while (pending.isNotEmpty()) {
+            val el = pending.removeAt(0)
             val result = f(el)
-            successors(el)?.filter { it !in worklist }
+            successors(el)?.filter { successor -> pending.none { it === successor } }
                 ?.filter { succFilter(it, result) }
-                ?.let { them -> worklist.addAll(0, them) }
+                ?.let { them -> pending.addAll(0, them) }
         }
     }
 
 
     private fun isBlockStatement(node: Node): Boolean {
         return when (node) {
-            is Block, is WhileStatement, is DoStatement, is ForStatement, is ForEachStatement, is IfStatement -> {
+            is Block, is While, is DoWhile, is For, is ForEach, is IfElse -> {
                 true
             }
 
@@ -532,8 +558,8 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
     }
 
     private fun extractEssentialNodes(
-        node: Statement,
-        essentialNodes: MutableList<Statement>,
+        node: Expression,
+        essentialNodes: MutableList<Expression>,
     ): Boolean {
         /*
             Mark the following nodes as essential:
@@ -548,31 +574,33 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
         */
 
         when (node) {
-            is SwitchStatement, is SynchronizedStatement -> {
+            is Switch, is Synchronized -> {
                 // Keep these opaque: sorting across case labels or monitor boundaries is unsafe.
                 essentialNodes.add(node)
                 return true
             }
 
-            // Block, ForEachStatement
-            is StatementHolder -> {
-                val essentialChildren = node.statements
-                    .filter { extractEssentialNodes(it, essentialNodes) }
+            is Block, is ForEach, is Label -> {
+                val children = when (node) {
+                    is Block -> node.statements
+                    is ForEach -> listOfNotNull(node.variable, node.iterable, node.statement)
+                    is Label -> listOfNotNull(node.subStatement)
+                    else -> error("Expected a block, enhanced for loop, or label")
+                }
+                val essentialChildren = children.filter { extractEssentialNodes(it, essentialNodes) }
                 val isEssential = essentialChildren.isNotEmpty()
                 if (isEssential) {
                     essentialNodes.add(node)
                     for (i in essentialChildren.indices) {
                         for (j in i + 1 until essentialChildren.size) {
-                            val properties: MutableMap<Properties, Any?> =
-                                mutableMapOf(Pair(Properties.NAME, "essentialsDependency"))
-                            essentialChildren[i].addNextDFG(essentialChildren[j])
+                            essentialChildren[i].nextDFGEdges.add(essentialChildren[j])
                         }
                     }
                 }
                 return isEssential
             }
 
-            is WhileStatement -> {
+            is While -> {
                 val children = listOfNotNull(node.condition, node.statement)
                 val isEssential = children.map { extractEssentialNodes(it, essentialNodes) }.any { it }
                 if (isEssential) {
@@ -582,7 +610,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 return isEssential
             }
 
-            is DoStatement -> {
+            is DoWhile -> {
                 val children = listOfNotNull(node.condition, node.statement)
                 val isEssential = children.map { extractEssentialNodes(it, essentialNodes) }.any { it }
                 if (isEssential) {
@@ -593,7 +621,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
             }
 
             // Assertions can throw and evaluate condition/message expressions unless explicitly removed.
-            is AssertStatement, is ReturnStatement, is CallExpression -> {
+            is Assert, is Return, is Call, is Throw -> {
                 essentialNodes.add(node)
                 return true
             }
@@ -608,18 +636,28 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
             }
 
             is UnaryOperator -> {
-                if (TransformationUtil.isThrow(node) || extractEssentialNodes(node.input, essentialNodes)) {
+                if (extractEssentialNodes(node.input, essentialNodes)) {
                     essentialNodes.add(node)
                     return true
                 }
                 return false
             }
 
+            is ArrayConstruction -> {
+                // An array's assignments only expose its initializer, not its dimensions.
+                val children = node.dimensions + listOfNotNull(node.initializer)
+                val isEssential = children.map { extractEssentialNodes(it, essentialNodes) }.any { it }
+                if (isEssential) {
+                    essentialNodes.add(node)
+                    return true
+                }
+            }
+
             is AssignmentHolder -> {
                 val containsFieldAssignment = node.assignments
-                    .filterNot { it.target == node }
+                    .filterNot { it.target === node }
                     .any { assignment ->
-                        extractEssentialNodes(assignment.target as Statement, essentialNodes)
+                        extractEssentialNodes(assignment.target as Expression, essentialNodes)
                     }
                 if (containsFieldAssignment) {
                     essentialNodes.add(node)
@@ -636,7 +674,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 return false
             }
 
-            is MemberExpression -> {
+            is MemberAccess -> {
                 // Reading an unused field still evaluates its receiver, which may have side effects.
                 val hasEssentialBase = extractEssentialNodes(node.base, essentialNodes)
                 // is this reference used to write a non-local value? Maybe there is a better way to do it
@@ -646,11 +684,20 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 return isEssential
             }
 
-            is SubscriptExpression -> {
+            is Reference -> {
+                // A static field named without a qualifier is a plain reference, not a member access. Writing it is
+                // still visible outside this method, so it must be kept like any other field write.
+                val isEssential = node.isStaticAccess && node.access in listOf(AccessValues.WRITE, AccessValues.READWRITE)
+
+                if (isEssential) essentialNodes.add(node)
+                return isEssential
+            }
+
+            is Subscription -> {
                 return true
             }
 
-            is IfStatement -> {
+            is IfElse -> {
                 val children = listOfNotNull(node.condition, node.thenStatement, node.elseStatement)
                 val isEssential = children.map { extractEssentialNodes(it, essentialNodes) }.any { it }
                 if (isEssential) {
@@ -660,7 +707,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 return isEssential
             }
 
-            is ForStatement -> {
+            is For -> {
                 val children =
                     listOfNotNull(node.initializerStatement, node.condition, node.iterationStatement, node.statement)
                 val isEssential = children.map { extractEssentialNodes(it, essentialNodes) }.any { it }
@@ -671,8 +718,8 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 return isEssential
             }
 
-            is TryStatement -> {
-                val children = mutableListOf<Statement>()
+            is Try -> {
+                val children = mutableListOf<Expression>()
                 children.addAll(node.resources)
                 node.tryBlock?.let { children.add(it) }
                 children.addAll(node.catchClauses)
@@ -689,12 +736,12 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 return node.body != null && extractEssentialNodes(node.body!!, essentialNodes)
             }
 
-            is BreakStatement, is ContinueStatement -> {
+            is Break, is Continue -> {
                 essentialNodes.add(node)
                 return true
             }
 
-            is ConditionalExpression -> {
+            is Conditional -> {
                 val children = listOfNotNull(node.condition, node.thenExpression, node.elseExpression)
                 val isEssential = children.map { extractEssentialNodes(it, essentialNodes) }.any { it }
                 if (isEssential) {
@@ -704,7 +751,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
             }
 
             is DeclarationStatement -> {
-                val children = node.declarations.filterIsInstance<VariableDeclaration>().mapNotNull { it.initializer }
+                val children = node.declarations.filterIsInstance<Variable>().mapNotNull { it.initializer }
                 val isEssential = children.map { extractEssentialNodes(it, essentialNodes) }.any { it }
                 if (isEssential) {
                     essentialNodes.add(node)
@@ -712,17 +759,8 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 }
             }
 
-            is NewArrayExpression -> {
-                // Dimension expressions are evaluated even when the allocated array is unused.
-                val children = node.dimensions + listOfNotNull(node.initializer)
-                val isEssential = children.map { extractEssentialNodes(it, essentialNodes) }.any { it }
-                if (isEssential) {
-                    essentialNodes.add(node)
-                    return true
-                }
-            }
 
-            is InitializerListExpression -> {
+            is InitializerList -> {
                 // Initializer elements are evaluated even when the resulting array is unused.
                 val isEssential = node.initializers.map { extractEssentialNodes(it, essentialNodes) }.any { it }
                 if (isEssential) {
@@ -731,7 +769,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 }
             }
 
-            is CastExpression -> {
+            is Cast -> {
                 val children = listOfNotNull(node.expression)
                 val isEssential = children.map { extractEssentialNodes(it, essentialNodes) }.any { it }
                 if (isEssential) {
@@ -745,30 +783,55 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
         return false
     }
 
-    private fun compareStatement(essentialNodes: MutableList<Statement>): (Statement, Statement) -> Int {
+    private fun compareStatement(
+        essentialNodes: Set<Node>,
+        positionInBlock: (Node) -> Int,
+    ): (Expression, Expression) -> Int {
         return lambda@{ n1, n2 ->
             val byType = getSortIndexByType(n1, essentialNodes) - getSortIndexByType(n2, essentialNodes)
             if (byType != 0) return@lambda byType
 
-            val nodes1 = mutableListOf<Node>()
-            val nodes2 = mutableListOf<Node>()
-            NodeOrderStrategy().walk(n1, { nodes1.add(it) }, {})
-            NodeOrderStrategy().walk(n2, { nodes2.add(it) }, {})
-
-            val byTokens = compareTokenSequence(nodes1, nodes2)
+            val first = statementTokenNodes(n1)
+            val second = statementTokenNodes(n2)
+            val byTokens = compareTokenSequence(first.nodes, second.nodes)
             if (byTokens != 0) return@lambda byTokens
-            else return@lambda nodes1.size - nodes2.size
+
+            val bySize = first.nodeCount - second.nodeCount
+            if (bySize != 0) return@lambda bySize
+
+            // The schedule is built backwards from the last candidate, so the statement that was later in the block stays later.
+            return@lambda positionInBlock(n1) - positionInBlock(n2)
         }
     }
 
-    private fun getSortIndexByType(node: Node, essentialNodes: MutableList<Statement>): Int =
+    private fun getSortIndexByType(node: Node, essentialNodes: Set<Node>): Int =
         when (node) {
-            is ReturnStatement -> 2
+            is Return -> 2
             !in essentialNodes -> 1
             else -> 0
         }
 
-    private fun tokenOrdinals(nodes: List<Node>): Sequence<Int> = sequence {
+    private data class StatementTokenNodes(val nodes: List<AstNode>, val nodeCount: Int)
+
+    private fun statementTokenNodes(root: AstNode): StatementTokenNodes {
+        // Keep counting all nodes for the existing size tie-breaker, even where tokenization skips a subtree.
+        val nodes = mutableListOf<AstNode>()
+        var nodeCount = 0
+        var skippedRoot =
+            generateSequence(root.astParent) { it.astParent }.firstOrNull(CpgTokenizer::isSynthesizedMethodReference)
+        NodeOrderStrategy().walk(root, { node ->
+            nodeCount++
+            if (skippedRoot == null) {
+                if (CpgTokenizer.isSynthesizedMethodReference(node)) skippedRoot = node
+                else nodes.add(node)
+            }
+        }, { node ->
+            if (node === skippedRoot) skippedRoot = null
+        })
+        return StatementTokenNodes(nodes, nodeCount)
+    }
+
+    private fun tokenOrdinals(nodes: List<AstNode>): Sequence<Int> = sequence {
         val tokenizer = CpgTokenizer(mutationContext)
 
         for (node in nodes) {
@@ -778,7 +841,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
         }
     }
 
-    private fun compareTokenSequence(nodes1: List<Node>, nodes2: List<Node>): Int {
+    private fun compareTokenSequence(nodes1: List<AstNode>, nodes2: List<AstNode>): Int {
         val tokens1 = tokenOrdinals(nodes1).iterator()
         val tokens2 = tokenOrdinals(nodes2).iterator()
 
@@ -798,11 +861,11 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
         parent: Node?,
         parentInfo: MutableMap<Node, ParentInfo>,
         depth: Int = 0,
-    ): List<Statement> {
+    ): List<Expression> {
         if (statement == null) return mutableListOf()
 
-        val statements: List<Statement> = when (statement) {
-            is FunctionDeclaration -> {
+        val statements: List<Expression> = when (statement) {
+            is Function -> {
                 val children = statement.parameters.toMutableList<Node>()
                 children.add(statement.body!!)
                 children.flatMap { getMovableStatements(it, statement, parentInfo, depth + 1) }
@@ -819,22 +882,22 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 result
             }
 
-            is WhileStatement -> {
-                val result: MutableList<Statement> =
-                    listOfNotNull(statement, statement.statement!!, statement.condition as Statement).toMutableList()
+            is While -> {
+                val result: MutableList<Expression> =
+                    listOfNotNull(statement, statement.statement!!, statement.condition as Expression).toMutableList()
                 result.addAll(getMovableStatements(statement.statement, statement, parentInfo, depth + 1))
                 result
             }
 
-            is DoStatement -> {
-                val result: MutableList<Statement> =
-                    listOfNotNull(statement, statement.statement, statement.condition as Statement).toMutableList()
+            is DoWhile -> {
+                val result: MutableList<Expression> =
+                    listOfNotNull(statement, statement.statement, statement.condition as Expression).toMutableList()
                 result.addAll(getMovableStatements(statement.statement, statement, parentInfo, depth + 1))
                 result
             }
 
-            is ForStatement -> {
-                val result: MutableList<Statement> = listOfNotNull(
+            is For -> {
+                val result: MutableList<Expression> = listOfNotNull(
                     statement,
                     statement.initializerStatement,
                     statement.condition,
@@ -844,8 +907,8 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 result
             }
 
-            is ForEachStatement -> {
-                val result: MutableList<Statement> = listOfNotNull(
+            is ForEach -> {
+                val result: MutableList<Expression> = listOfNotNull(
                     statement,
                     statement.variable,
                     statement.iterable
@@ -854,16 +917,16 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 result
             }
 
-            is IfStatement -> {
-                val result = mutableListOf(statement, statement.condition as Statement)
+            is IfElse -> {
+                val result = mutableListOf(statement, statement.condition as Expression)
                 result.addAll(getMovableStatements(statement.thenStatement, statement, parentInfo, depth + 1))
                 result.addAll(getMovableStatements(statement.elseStatement, statement, parentInfo, depth + 1))
                 result
             }
 
-            is TryStatement -> {
-                val result = mutableListOf<Statement>(statement)
-                val children = mutableListOf<Statement>()
+            is Try -> {
+                val result = mutableListOf<Expression>(statement)
+                val children = mutableListOf<Expression>()
                 listOfNotNull(statement.tryBlock, statement.finallyBlock).forEach { children.add(it) }
                 children.addAll(statement.resources)
                 children.addAll(statement.catchClauses)
@@ -872,11 +935,11 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 result
             }
 
-            is LambdaExpression -> {
+            is Lambda -> {
                 getMovableStatements(statement.function, statement, parentInfo, depth + 1)
             }
 
-            is CallExpression -> {
+            is Call -> {
                 val children = mutableListOf<Node>()
                 statement.callee.let { if (it != null) children.add(it) }
                 children.addAll(statement.parameters)
@@ -886,7 +949,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 result
             }
 
-            is Statement -> {
+            is Expression -> {
                 listOf(statement)
             }
 
@@ -917,11 +980,11 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
             }
 
             // NewExpression is AssignmentHolder, but not usable for this analysis
-            is NewExpression -> {}
+            is New -> {}
 
 
             is AssignmentHolder -> {
-                if (node is VariableDeclaration && node.initializer == null) {
+                if (node is Variable && node.initializer == null) {
                     // include a fake assignment with the value null
                     change = state.registerAssignment(
                         Assignment(
@@ -934,7 +997,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                     change =
                         node.assignments
                             // cannot handle Array accesses
-                            .filterNot { it.target is SubscriptExpression }
+                            .filterNot { it.target is Subscription }
                             .map { assignment: Assignment -> state.registerAssignment(assignment, node) }
                             .fold(false, Boolean::or)
                 }
@@ -961,12 +1024,16 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
         val declaration = reference.refersTo
         if (declaration !is ValueDeclaration) return
 
-        val pair = Pair(node, declaration)
-        val assignment = assignments.computeIfAbsent(pair) {
-            val expr = AssignExpression()
-            expr.lhs = listOf(reference)
-            expr.rhs = listOf(node)
-            Assignment(it.first, it.second, expr)
+        val assignment = assignments.getOrPut(node) { IdentityHashMap() }.getOrPut(declaration) {
+            val referenceParent = reference.astParent
+            val operatorParent = node.astParent
+            val expr = Assign()
+            expr.lhs = mutableListOf(reference)
+            expr.rhs = mutableListOf(node)
+            // This assignment is for DFG analysis only; the operand slots do not own the original AST nodes.
+            reference.astParent = referenceParent
+            node.astParent = operatorParent
+            Assignment(node, declaration, expr)
         }
         state.registerAssignment(assignment, node)
     }
@@ -974,6 +1041,12 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
 
     /**
      * This class saves all data concerning the visibility and usage of variables at a statement in a method.
+     *
+     * Unlike the sorter's other node collections, it keys declarations by equality on purpose. CPG can resolve the
+     * references of one variable to several inferred declarations that compare equal, e.g. several location-less
+     * `Field mMin` objects in one record, so identity keys would split the variable and lose dependencies between its
+     * reads and writes. `Field.equals` compares only name, modifiers and whether it is a definition, so equally named fields
+     * of different records also share an entry; that adds dependencies, which keeps the sort conservative.
      */
     private class State : HashMap<Declaration, VariableData> {
         constructor()
@@ -1004,7 +1077,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
 
         fun registerReference(reference: Reference): Boolean {
             // may be class or enum reference
-            if (reference.refersTo !is ValueDeclaration || reference.refersTo is FunctionDeclaration) return false
+            if (reference.refersTo !is ValueDeclaration || reference.refersTo is Function) return false
             return this[reference.refersTo]?.register(reference) ?: false
         }
 
@@ -1018,7 +1091,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
      * This class saves all data concerning a local variable.
      */
     private class VariableData {
-        private val currentReferences: MutableSet<Reference> = mutableSetOf()
+        private val currentReferences: MutableSet<Reference> = identitySetOf()
         private var currentAssignments: MutableList<Node> = mutableListOf()
         private var currentDeclaration: ValueDeclaration? = null
         val references: MutableList<Reference> = mutableListOf()
@@ -1026,14 +1099,14 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
 
         fun resolve(node: Node): Boolean {
             val change = currentReferences
-                .filterNot { reference: Reference -> node in reference.prevDFG }
+                .filterNot { reference: Reference -> reference.prevDFGEdges.any { it.start === node } }
                 .map { reference ->
-                    node.addNextDFG(reference)
+                    node.nextDFGEdges.add(reference)
                     true
                 }.any()
 
-            if (node !in assignments) assignments.add(node)
-            currentAssignments.filter { node != it }.forEach { node.addNextDFG(it) }
+            if (assignments.none { it === node }) assignments.add(node)
+            currentAssignments.filter { node !== it }.forEach { node.nextDFGEdges.add(it) }
             currentAssignments.clear()
 
             // if it IS a declaration, then from this point on the variable is undefined yet
@@ -1045,16 +1118,16 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
 
         fun register(reference: Reference): Boolean {
             currentReferences.add(reference)
-            if (reference !in references) {
+            if (references.none { it === reference }) {
                 references.add(reference)
             }
 
             return currentAssignments.map {
                 // reference must resolve before the next assignment
-                if (reference in it.prevDFG) {
+                if (it.prevDFGEdges.any { edge -> edge.start === reference }) {
                     return false
                 }
-                reference.addNextDFG(it) // read-write dependency
+                reference.nextDFGEdges.add(it) // read-write dependency
                 return true
             }.fold(false, Boolean::or)
         }
@@ -1063,23 +1136,31 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
             if (Objects.isNull(currentDeclaration)) {
                 currentDeclaration = other!!.currentDeclaration
             }
-            currentReferences.addAll(other!!.currentReferences.filter { it !in currentReferences })
-            currentAssignments.addAll(other.currentAssignments.filter { it !in currentAssignments })
-            references.addAll(other.references.filter { it !in references })
-            assignments.addAll(other.assignments.filter { it !in assignments })
+            currentReferences.addAll(other!!.currentReferences)
+            currentAssignments.addMissing(other.currentAssignments)
+            references.addMissing(other.references)
+            assignments.addMissing(other.assignments)
         }
 
 
         override fun equals(other: Any?): Boolean {
             return other is VariableData &&
                     currentReferences == other.currentReferences &&
-                    currentAssignments == other.currentAssignments &&
-                    references == other.references &&
-                    assignments == other.assignments
+                    sameNodes(currentAssignments, other.currentAssignments) &&
+                    sameNodes(references, other.references) &&
+                    sameNodes(assignments, other.assignments)
         }
 
         override fun hashCode(): Int {
             return javaClass.hashCode()
+        }
+
+        private fun <T : Node> MutableList<T>.addMissing(elements: List<T>) {
+            addAll(elements.filter { element -> none { it === element } })
+        }
+
+        private fun sameNodes(first: List<Node>, second: List<Node>): Boolean {
+            return first.size == second.size && first.indices.all { first[it] === second[it] }
         }
 
     }

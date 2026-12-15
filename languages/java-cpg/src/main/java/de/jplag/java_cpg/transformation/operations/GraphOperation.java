@@ -2,10 +2,11 @@ package de.jplag.java_cpg.transformation.operations;
 
 import de.fraunhofer.aisec.cpg.TranslationContext;
 import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.edge.PropertyEdge;
+
 import de.jplag.java_cpg.transformation.GraphTransformation;
 import de.jplag.java_cpg.transformation.TransformationException;
 import de.jplag.java_cpg.transformation.matching.edges.AnyOfNEdge;
+import de.jplag.java_cpg.transformation.matching.edges.CpgEdge;
 import de.jplag.java_cpg.transformation.matching.edges.CpgMultiEdge;
 import de.jplag.java_cpg.transformation.matching.edges.CpgNthEdge;
 import de.jplag.java_cpg.transformation.matching.edges.IEdge;
@@ -31,7 +32,7 @@ public interface GraphOperation {
     /**
      * If the target nodes of this {@link GraphOperation} is a {@link ParentNodePattern}, then this method creates a
      * concrete {@link GraphOperation} with the given {@link Node} and {@link IEdge} from the {@link WildcardMatch}.
-     * @param match The {@link WildcardMatch} containing the concrete {@link Node} and {@link PropertyEdge} for the wildcard
+     * @param match The {@link WildcardMatch} containing the concrete {@link Node} and {@link CpgEdge} for the wildcard
      * @return The instantiated {@link GraphOperation}
      */
     GraphOperation instantiateWildcard(Match match);

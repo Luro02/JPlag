@@ -4,11 +4,12 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 import de.fraunhofer.aisec.cpg.graph.Node;
+import de.fraunhofer.aisec.cpg.graph.edges.Edge;
 
 /**
  * This represents the relation to a property, i.e. an object related to a node other than another node, e.g. a String
- * name. To avoid confusion with a {@link de.fraunhofer.aisec.cpg.graph.edge.PropertyEdge}, which is an edge that has
- * properties itself, this is called {@link CpgAttributeEdge}.
+ * name. To avoid confusion with a {@link Edge}, which is an edge that has properties itself, this is called
+ * {@link CpgAttributeEdge}.
  * @param getter function to get the property
  * @param setter function to set the property
  * @param <T> the node type of the source node

@@ -10,7 +10,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.AssignExpression;
+import de.fraunhofer.aisec.cpg.graph.expressions.Assign;
 import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation;
 import de.fraunhofer.aisec.cpg.sarif.Region;
 
@@ -20,7 +20,7 @@ class CpgTokenTest {
 
     @Test
     void missingSourceLocationIsRejected() {
-        assertThrows(IllegalStateException.class, () -> CpgToken.fromNode(ASSIGNMENT, new AssignExpression(), false, null));
+        assertThrows(IllegalStateException.class, () -> CpgToken.fromNode(ASSIGNMENT, new Assign(), false, null));
     }
 
     @ParameterizedTest(name = "Rejects {0} source regions")
@@ -31,8 +31,8 @@ class CpgTokenTest {
         assertThrows(IllegalStateException.class, () -> CpgToken.fromNode(ASSIGNMENT, assignment, false, null));
     }
 
-    private AssignExpression assignment(Region region) {
-        var assignment = new AssignExpression();
+    private Assign assignment(Region region) {
+        var assignment = new Assign();
         assignment.setLocation(new PhysicalLocation(directory.resolve("Sample.java").toUri(), region));
         return assignment;
     }

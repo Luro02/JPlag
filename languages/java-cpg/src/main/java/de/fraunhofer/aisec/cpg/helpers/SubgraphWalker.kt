@@ -23,27 +23,57 @@
  *                    \______/ \__|       \______/
  *
  */
+@file:Suppress("CONTEXT_RECEIVERS_DEPRECATED")
+
 package de.fraunhofer.aisec.cpg.helpers
 
 import de.fraunhofer.aisec.cpg.ScopeManager
-import de.fraunhofer.aisec.cpg.frontends.LanguageFrontend
-import de.fraunhofer.aisec.cpg.graph.AST
+import de.fraunhofer.aisec.cpg.graph.AstNode
+import de.fraunhofer.aisec.cpg.graph.ContextProvider
+import de.fraunhofer.aisec.cpg.graph.HasInitializer
 import de.fraunhofer.aisec.cpg.graph.Node
-import de.fraunhofer.aisec.cpg.graph.declarations.RecordDeclaration
-import de.fraunhofer.aisec.cpg.graph.edge.PropertyEdge
-import de.fraunhofer.aisec.cpg.graph.edge.PropertyEdge.Companion.checkForPropertyEdge
-import de.fraunhofer.aisec.cpg.graph.edge.PropertyEdge.Companion.unwrap
+import de.fraunhofer.aisec.cpg.graph.declarations.Namespace
+import de.fraunhofer.aisec.cpg.graph.declarations.Parameter
+import de.fraunhofer.aisec.cpg.graph.declarations.Record
+import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
+import de.fraunhofer.aisec.cpg.graph.edges.ast.AstEdge
+import de.fraunhofer.aisec.cpg.graph.edges.collections.EdgeCollection
+import de.fraunhofer.aisec.cpg.graph.expressions.Assign
+import de.fraunhofer.aisec.cpg.graph.expressions.BinaryOperator
+import de.fraunhofer.aisec.cpg.graph.expressions.Block
+import de.fraunhofer.aisec.cpg.graph.expressions.Call
+import de.fraunhofer.aisec.cpg.graph.expressions.Cast
+import de.fraunhofer.aisec.cpg.graph.expressions.CollectionComprehension
+import de.fraunhofer.aisec.cpg.graph.expressions.Comprehension
+import de.fraunhofer.aisec.cpg.graph.expressions.Conditional
+import de.fraunhofer.aisec.cpg.graph.expressions.Construction
+import de.fraunhofer.aisec.cpg.graph.expressions.DoWhile
+import de.fraunhofer.aisec.cpg.graph.expressions.Expression
+import de.fraunhofer.aisec.cpg.graph.expressions.For
+import de.fraunhofer.aisec.cpg.graph.expressions.ForEach
+import de.fraunhofer.aisec.cpg.graph.expressions.IfElse
+import de.fraunhofer.aisec.cpg.graph.expressions.InitializerList
+import de.fraunhofer.aisec.cpg.graph.expressions.KeyValue
+import de.fraunhofer.aisec.cpg.graph.expressions.Label
+import de.fraunhofer.aisec.cpg.graph.expressions.MemberAccess
+import de.fraunhofer.aisec.cpg.graph.expressions.MemberCall
+import de.fraunhofer.aisec.cpg.graph.expressions.PointerDereference
+import de.fraunhofer.aisec.cpg.graph.expressions.PointerReference
+import de.fraunhofer.aisec.cpg.graph.expressions.Reference
+import de.fraunhofer.aisec.cpg.graph.expressions.Return
+import de.fraunhofer.aisec.cpg.graph.expressions.Subscription
+import de.fraunhofer.aisec.cpg.graph.expressions.Throw
+import de.fraunhofer.aisec.cpg.graph.expressions.UnaryOperator
+import de.fraunhofer.aisec.cpg.graph.expressions.While
+import de.fraunhofer.aisec.cpg.graph.types.HasType
+import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker.fieldCache
+import de.fraunhofer.aisec.cpg.passes.EvaluationOrderGraphPass
+import de.fraunhofer.aisec.cpg.passes.Pass
 import de.fraunhofer.aisec.cpg.processing.strategy.Strategy
 import java.lang.annotation.AnnotationFormatError
 import java.lang.reflect.Field
 import java.util.*
-import java.util.function.BiConsumer
-import java.util.function.Consumer
-import org.neo4j.ogm.annotation.Relationship
 import org.slf4j.LoggerFactory
-
-/** A type for a node visitor callback for the [SubgraphWalker]. */
-typealias Callback = (node: Node, parent: Node?) -> Unit
 
 /** Helper class for graph walking: Walking through ast-, cfg-, ...- edges */
 object SubgraphWalker {
@@ -57,9 +87,8 @@ object SubgraphWalker {
      * @param classType the class type
      * @return its fields, including the ones from its superclass
      */
-    // FIXME: Remove this CPG 8.3.0 overlay once upstream protects the shared reflection cache.
     @Synchronized
-    private fun getAllFields(classType: Class<*>): Collection<Field> {
+    fun getAllEdgeFields(classType: Class<*>): Collection<Field> {
         if (classType.superclass != null) {
             val cacheKey = classType.name
 
@@ -69,8 +98,8 @@ object SubgraphWalker {
                 return fieldCache[cacheKey] ?: ArrayList()
             }
             val fields = ArrayList<Field>()
-            fields.addAll(getAllFields(classType.superclass))
-            fields.addAll(listOf(*classType.declaredFields))
+            fields.addAll(getAllEdgeFields(classType.superclass))
+            fields.addAll(classType.declaredFields.filter { it.name.contains("Edge") })
 
             // update the cache
             fieldCache[cacheKey] = fields
@@ -80,75 +109,35 @@ object SubgraphWalker {
     }
 
     /**
-     * Retrieves a list of AST children of the specified node by iterating all fields that are
-     * annotated with the [AST] annotation.
+     * Retrieves a list of AST children of the specified node by iterating all edge fields that are
+     * of type [AstEdge].
      *
      * Please note, that you SHOULD NOT call this directly in a recursive function, since the AST
      * might have loops and you will probably run into a [StackOverflowError]. Therefore, use of
      * [Node.accept] with the [Strategy.AST_FORWARD] is encouraged.
      *
      * @param node the start node
+     * @param stopAtNode A predicate to stop the flattening at a specific node (i.e., we won't
+     *   include that node and its ast children)
      * @return a list of children from the node's AST
      */
     @JvmStatic
-    fun getAstChildren(node: Node?): List<Node> {
-        val children = ArrayList<Node>()
+    fun getAstChildren(
+        node: AstNode?,
+        stopAtNode: (AstNode) -> Boolean = { false },
+    ): List<AstNode> {
+        val children = ArrayList<AstNode>()
         if (node == null) return children
         val classType: Class<*> = node.javaClass
 
-        /*for (member in node::class.members) {
-            val subGraph = member.findAnnotation<SubGraph>()
-            if (subGraph != null && listOf(*subGraph.value).contains("AST")) {
-                val old = member.isAccessible
-
-                member.isAccessible = true
-
-                val obj = member.call(node)
-
-                // skip, if null
-                if (obj == null) {
-                    continue
-                }
-
-                member.isAccessible = old
-
-                var outgoing = true // default
-                var relationship = member.findAnnotation<Relationship>()
-                if (relationship != null) {
-                    outgoing =
-                        relationship.direction ==
-                                Relationship.Direction.OUTGOING)
-                }
-                if (checkForPropertyEdge(field, obj)) {
-                    obj = unwrap(obj as List<PropertyEdge<Node>>, outgoing)
-                }
-                when (obj) {
-                    is Node -> {
-                        children.add(obj)
-                    }
-                    is Collection<*> -> {
-                        children.addAll(obj as Collection<Node>)
-                    }
-                    else -> {
-                        throw AnnotationFormatError(
-                            "Found @field:SubGraph(\"AST\") on field of type " +
-                                    obj.javaClass +
-                                    " but can only used with node graph classes or collections of graph nodes"
-                        )
-                    }
-                }
-            }
-        }*/
-
         // We currently need to stick to pure Java reflection, since Kotlin reflection
         // is EXTREMELY slow. See https://youtrack.jetbrains.com/issue/KT-32198
-        for (field in getAllFields(classType)) {
-            field.getAnnotation(AST::class.java) ?: continue
+        for (field in getAllEdgeFields(classType)) {
             try {
                 // We need to synchronize access to the field, because otherwise different
                 // threads might restore the isAccessible property while this thread is still
                 // accessing the field
-                var obj =
+                val obj =
                     synchronized(field) {
                         // disable access mechanisms
                         field.trySetAccessible()
@@ -159,28 +148,15 @@ object SubgraphWalker {
                         obj
                     } ?: continue
 
-                // skip, if null
-                var outgoing = true // default
-                if (field.getAnnotation(Relationship::class.java) != null) {
-                    outgoing =
-                        (field.getAnnotation(Relationship::class.java).direction ==
-                            Relationship.Direction.OUTGOING)
-                }
-                if (checkForPropertyEdge(field, obj) && obj is Collection<*>) {
-                    obj = unwrap(obj.filterIsInstance<PropertyEdge<Node>>(), outgoing)
-                }
                 when (obj) {
-                    is Node -> {
-                        children.add(obj)
-                    }
-                    is Collection<*> -> {
-                        children.addAll(obj.filterIsInstance<Node>())
+                    is EdgeCollection<*, *> -> {
+                        obj.toNodeCollection({ it is AstEdge<*> }).filterIsInstanceTo(children)
                     }
                     else -> {
                         throw AnnotationFormatError(
-                            "Found @field:SubGraph(\"AST\") on field of type " +
+                            "Found  on field of type " +
                                 obj.javaClass +
-                                " but can only used with node graph classes or collections of graph nodes"
+                                " but can only used with edge classes or edge collections"
                         )
                     }
                 }
@@ -195,27 +171,33 @@ object SubgraphWalker {
      * Flattens the tree, starting at Node n into a list.
      *
      * @param n the node which contains the ast children to flatten
+     * @param stopAtNode A predicate to stop the flattening at a specific node (i.e., we won't
+     *   include that node and its ast children)
      * @return the flattened nodes
      */
-    fun flattenAST(n: Node?): List<Node> {
+    fun flattenAST(n: AstNode?, stopAtNode: (Node) -> Boolean = { false }): List<AstNode> {
         if (n == null) {
             return ArrayList()
         }
 
         // We are using an identity set here, to avoid placing the *same* node in the identitySet
         // twice, possibly resulting in loops
-        val identitySet = IdentitySet<Node>()
-        flattenASTInternal(identitySet, n)
+        val identitySet = IdentitySet<AstNode>()
+        flattenASTInternal(identitySet, n, stopAtNode)
         return identitySet.toSortedList()
     }
 
-    private fun flattenASTInternal(identitySet: MutableSet<Node>, n: Node) {
+    private fun flattenASTInternal(
+        identitySet: MutableSet<AstNode>,
+        n: AstNode,
+        stopAtNode: (AstNode) -> Boolean,
+    ) {
         // Add the node itself and abort if its already there, to detect possible loops
-        if (!identitySet.add(n)) {
+        if (stopAtNode(n) || !identitySet.add(n)) {
             return
         }
         for (child in getAstChildren(n)) {
-            flattenASTInternal(identitySet, child)
+            flattenASTInternal(identitySet, child, stopAtNode)
         }
     }
 
@@ -228,22 +210,20 @@ object SubgraphWalker {
      * @param n - root of the subgraph.
      * @return Two lists, list 1 contains all eog entries and list 2 contains all exits.
      */
-    fun getEOGPathEdges(n: Node?): Border {
+    fun getEOGPathEdges(n: AstNode?): Border {
         val border = Border()
         val flattedASTTree = flattenAST(n)
         val eogNodes =
-            flattedASTTree.filter { node: Node ->
-                node.prevEOG.isNotEmpty() || node.nextEOG.isNotEmpty()
-            }
+            flattedASTTree.filter { node -> node.prevEOG.isNotEmpty() || node.nextEOG.isNotEmpty() }
         // Nodes that are incoming edges, no other node
         border.entries =
-            eogNodes
-                .filter { node: Node -> node.prevEOG.any { prev -> prev !in eogNodes } }
-                .toMutableList()
+            eogNodes.filterTo(mutableListOf()) { node: Node ->
+                node.prevEOG.any { prev -> prev !in eogNodes }
+            }
         border.exits =
-            eogNodes
-                .filter { node: Node -> node.nextEOG.any { next -> next !in eogNodes } }
-                .toMutableList()
+            eogNodes.filterTo(mutableListOf()) { node: Node ->
+                node.nextEOG.any { next -> next !in eogNodes }
+            }
         return border
     }
 
@@ -253,21 +233,21 @@ object SubgraphWalker {
      * EOG subgraph, EOG entries and exits in a CFG subgraph.
      */
     class Border {
-        var entries = mutableListOf<Node>()
-        var exits = mutableListOf<Node>()
+        var entries = mutableListOf<AstNode>()
+        var exits = mutableListOf<AstNode>()
     }
 
-    class IterativeGraphWalker {
-        var strategy: (Node) -> Iterator<Node> = Strategy::AST_FORWARD
+    class IterativeGraphWalker<NodeType : Node>(var strategy: (NodeType) -> Iterator<NodeType>) {
 
         /**
          * This callback is triggered whenever a new node is visited for the first time. This is the
          * place where usual graph manipulation will happen. The current node and its parent are
          * passed to the consumer.
          */
-        private val onNodeVisit: MutableList<Callback> = mutableListOf()
+        private val onNodeVisit: MutableList<(node: NodeType, parent: NodeType?) -> Unit> =
+            mutableListOf()
 
-        private val replacements = mutableMapOf<Node, Node>()
+        private val replacements = mutableMapOf<NodeType, NodeType>()
 
         /**
          * The core iterative AST traversal algorithm: In a depth-first way we descend into the
@@ -275,28 +255,43 @@ object SubgraphWalker {
          *
          * @param root The node where we should start
          */
-        fun iterate(root: Node) {
-            var todo = ArrayDeque<Pair<Node, Node?>>()
-            val seen = identitySetOf<Node>()
+        fun iterate(root: NodeType) {
+            iterateAll(listOf(root))
+        }
 
-            todo.push(Pair<Node, Node?>(root, null))
-            while (todo.isNotEmpty()) {
-                var (current, parent) = todo.pop()
-                onNodeVisit.forEach { it(current, parent) }
+        /**
+         * Iteration starting from several nodes that can explore a joint graph, therefore the
+         * `seen` list is shared between several entries to the potentially joined graph. The search
+         * works in BFS manner from every single entry, but stops at nodes visited by other entries.
+         *
+         * If you require a node to be visited multiple times, i.e. once for every entry it is
+         * reachable by, use [iterate].
+         */
+        fun iterateAll(entries: List<NodeType>) {
+            val todo = ArrayDeque<Pair<NodeType, NodeType?>>()
+            val seen = identitySetOf<NodeType>()
 
-                // Check if we have a replacement node
-                val toReplace = replacements[current]
-                if (toReplace != null) {
-                    current = toReplace
-                    replacements.remove(toReplace)
+            entries.forEach { entry ->
+                if (entry !in seen) {
+                    todo.push(Pair(entry, null))
                 }
 
-                val unseenChildren =
-                    strategy(current).asSequence().filter { it !in seen }.toMutableList()
+                while (todo.isNotEmpty()) {
+                    var (current, parent) = todo.pop()
+                    onNodeVisit.forEach { it(current, parent) }
 
-                seen.addAll(unseenChildren)
-                unseenChildren.asReversed().forEach { child: Node ->
-                    todo.push(Pair(child, current))
+                    // Check if we have a replacement node
+                    val toReplace = replacements[current]
+                    if (toReplace != null) {
+                        current = toReplace
+                        replacements.remove(toReplace)
+                    }
+
+                    val unseenChildren =
+                        strategy(current).asSequence().filterTo(mutableListOf()) { it !in seen }
+
+                    seen.addAll(unseenChildren)
+                    unseenChildren.asReversed().forEach { child -> todo.push(Pair(child, current)) }
                 }
             }
         }
@@ -306,12 +301,12 @@ object SubgraphWalker {
          * problems, that the walker still assumes the old node. Calling this function will ensure
          * that the walker knows about the new node.
          */
-        fun registerReplacement(from: Node, to: Node) {
+        fun registerReplacement(from: NodeType, to: NodeType) {
             replacements[from] = to
         }
 
-        /** Registers a [Callback]. */
-        fun registerOnNodeVisit(callback: Callback) {
+        /** Registers a callback. */
+        fun registerOnNodeVisit(callback: (node: NodeType, parent: NodeType?) -> Unit) {
             onNodeVisit.add(callback)
         }
     }
@@ -323,54 +318,48 @@ object SubgraphWalker {
      * currently in the scope of the "consumed" node in the callback. This can be useful for
      * resolving declarations or other scope-related tasks.
      */
-    class ScopedWalker {
-        lateinit var strategy: (Node) -> Iterator<Node>
-        private var walker: IterativeGraphWalker? = null
+    class ScopedWalker<out NodeType : Node> {
+        val strategy: (@UnsafeVariance NodeType) -> Iterator<NodeType>
+        private var walker: IterativeGraphWalker<NodeType>? = null
         private val scopeManager: ScopeManager
 
-        constructor(lang: LanguageFrontend<*, *>) {
-            scopeManager = lang.scopeManager
-        }
-
-        constructor(
-            scopeManager: ScopeManager,
-            strategy: (Node) -> Iterator<Node> = Strategy::AST_FORWARD
-        ) {
+        constructor(scopeManager: ScopeManager, strategy: (NodeType) -> Iterator<NodeType>) {
             this.scopeManager = scopeManager
             this.strategy = strategy
         }
 
         /**
-         * Callback function(s) getting three arguments: the type of the class we're currently in,
-         * the root node of the current declaration scope, the currently visited node.
+         * Callback function(s) containing two arguments: the previous node and the currently
+         * visited node.
+         *
+         * The previous node depends on the [strategy], for example for [Strategy.AST_FORWARD], the
+         * previous node is equal to [Node.astParent]. But for a strategy like
+         * [Strategy.EOG_FORWARD], the previous node was the previous EOG node.
          */
-        private val handlers = mutableListOf<TriConsumer<RecordDeclaration?, Node?, Node?>>()
+        private val handlers = mutableListOf<(node: NodeType, previous: NodeType?) -> (Unit)>()
 
         fun clearCallbacks() {
             handlers.clear()
         }
 
-        fun registerHandler(handler: TriConsumer<RecordDeclaration?, Node?, Node?>) {
+        /**
+         * Registers a handler that is called whenever a new node is visited. The handler is passed
+         * the current node.
+         */
+        fun registerHandler(handler: (node: NodeType) -> (Unit)) {
+            handlers.add { node, previous -> handler(node) }
+        }
+
+        /**
+         * Registers a handler that is called whenever a new node is visited. The handler is passed
+         * the current node and the previous node (if it exists).
+         */
+        fun registerHandler(handler: (node: NodeType, previous: NodeType?) -> (Unit)) {
             handlers.add(handler)
         }
 
-        fun registerHandler(handler: BiConsumer<Node?, RecordDeclaration?>) {
-            handlers.add(
-                TriConsumer { currClass: RecordDeclaration?, _: Node?, currNode: Node? ->
-                    handler.accept(currNode, currClass)
-                }
-            )
-        }
-
-        fun registerHandler(handler: Consumer<Node?>) {
-            handlers.add(
-                TriConsumer { _: RecordDeclaration?, _: Node?, currNode: Node? ->
-                    handler.accept(currNode)
-                }
-            )
-        }
-
-        fun registerReplacement(from: Node, to: Node) {
+        /** Informs the walker that a replacement of [from] with [to] was done. */
+        fun registerReplacement(from: @UnsafeVariance NodeType, to: @UnsafeVariance NodeType) {
             walker?.registerReplacement(from, to)
         }
 
@@ -379,8 +368,8 @@ object SubgraphWalker {
          *
          * @param root The node where AST descent is started
          */
-        fun iterate(root: Node) {
-            val walker = IterativeGraphWalker()
+        fun iterate(root: @UnsafeVariance NodeType) {
+            val walker = IterativeGraphWalker(strategy)
             walker.strategy = this.strategy
             handlers.forEach { h -> walker.registerOnNodeVisit { n, p -> handleNode(n, p, h) } }
 
@@ -389,19 +378,402 @@ object SubgraphWalker {
             walker.iterate(root)
         }
 
-        // This overlay preserves the original cpg-core-internal call without changing scope traversal.
+        /**
+         * Wraps [IterativeGraphWalker] to handle declaration scopes, In contrast to [iterate], this
+         * function is here to iterate over several nodes that may be entries into a joint graph
+         * reachable by the specified strategy and therefore the internal seen list of nodes has to
+         * be shared to avoid duplicate visits.
+         *
+         * If you require a node to be visited multiple times, i.e. once for every entry it is
+         * reachable by, use [iterate].
+         *
+         * @param entries The nodes where the exploration is started from.
+         */
+        fun iterateAll(entries: List<@UnsafeVariance NodeType>) {
+            val walker = IterativeGraphWalker(strategy)
+            walker.strategy = this.strategy
+            handlers.forEach { h -> walker.registerOnNodeVisit { n, p -> handleNode(n, p, h) } }
+
+            this.walker = walker
+
+            walker.iterateAll(entries)
+        }
+
         @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
         private fun handleNode(
-            current: Node,
-            parent: Node?,
-            handler: TriConsumer<RecordDeclaration?, Node?, Node?>
+            current: NodeType,
+            previous: NodeType?,
+            handler: (node: NodeType, previous: NodeType?) -> (Unit),
         ) {
             // Jump to the node's scope, if it is different from ours.
             if (scopeManager.currentScope != current.scope) {
                 scopeManager.jumpTo(current.scope)
             }
 
-            handler.accept(scopeManager.currentRecord, parent, current)
+            handler(current, previous)
         }
     }
+}
+
+/**
+ * Tries to replace the [old] expression with a [new] one, given the [parent].
+ *
+ * There are different things to consider:
+ * - First, this only works for a known set of node types that can hold an [Expression] as one of
+ *   their AST children. Otherwise, we cannot instruct the parent to exchange the node
+ * - Second, since exchanging the node has influence on their edges (such as EOG, DFG, etc.), we
+ *   only support a replacement very early in the pass system. To be specific, we only allow
+ *   replacement BEFORE any DFG edges are set. We are re-wiring EOG edges, but nothing else. If one
+ *   tries to replace a node with existing [Node.nextDFG] or [Node.prevDFG], we fail.
+ * - We also migrate [HasType.typeObservers] from the [old] to the [new] node.
+ * - Lastly, if the [new] node is a [Call.callee] of a [Call] parent, and the [old] and [new]
+ *   expressions are of different types (e.g., exchanging a simple [Reference] for a
+ *   [MemberAccess]), we also replace the [Call] with a [MemberCall].
+ */
+context(provider: ContextProvider)
+fun SubgraphWalker.ScopedWalker<Node>.replace(
+    parent: AstNode?,
+    old: Expression,
+    new: Expression,
+): Boolean {
+    // We do not allow to replace nodes where the DFG (or other dependent nodes, such as PDG have
+    // been set). The reason for that is that these edges contain a lot of information on the edges
+    // themselves and replacing this edge would be very complicated.
+    if (old.prevDFG.isNotEmpty() || old.nextDFG.isNotEmpty()) {
+        return false
+    }
+
+    val success =
+        when (parent) {
+            is Call -> {
+                if (parent.callee == old) {
+                    // Now we are running into a problem. If the previous callee and the new callee
+                    // are of different types (ref/vs. member expression). We also need to replace
+                    // the whole call expression instead.
+                    if (parent is MemberCall && new is Reference) {
+                        val newCall = parent.toCall(new)
+                        return replace(parent.astParent, parent, newCall)
+                    } else if (new is MemberAccess) {
+                        val newCall = parent.toMemberCall(new)
+                        return replace(parent.astParent, parent, newCall)
+                    } else {
+                        parent.callee = new
+                        true
+                    }
+                } else {
+                    val idx = parent.arguments.indexOf(old)
+                    if (idx == -1) {
+                        false
+                    } else {
+                        parent.setArgument(idx, new)
+                        true
+                    }
+                }
+            }
+            is Assign ->
+                if (parent.lhs.singleOrNull() == old) {
+                    parent.lhs = mutableListOf(new)
+                    true
+                } else if (parent.rhs.singleOrNull() == old) {
+                    parent.rhs = mutableListOf(new)
+                    true
+                } else {
+                    false
+                }
+            is BinaryOperator ->
+                if (parent.lhs == old) {
+                    parent.lhs = new
+                    true
+                } else if (parent.rhs == old) {
+                    parent.rhs = new
+                    true
+                } else {
+                    false
+                }
+            is Cast ->
+                if (parent.expression == old) {
+                    parent.expression = new
+                    parent.expression.access = parent.access
+                    true
+                } else {
+                    false
+                }
+            is CollectionComprehension ->
+                if (parent.statement == old) {
+                    parent.statement = new
+                    true
+                } else if (new is Comprehension) {
+                    var changedSomething = false
+                    val newCompExp =
+                        parent.comprehensionExpressions.map {
+                            if (it == old) {
+                                changedSomething = true
+                                new
+                            } else it
+                        }
+                    parent.comprehensionExpressions.clear()
+                    parent.comprehensionExpressions.addAll(newCompExp)
+                    changedSomething
+                } else {
+                    false
+                }
+            is Comprehension ->
+                if (parent.variable == old) {
+                    parent.variable = new
+                    true
+                } else if (parent.iterable == old) {
+                    parent.iterable = new
+                    true
+                } else if (parent.predicate == old) {
+                    parent.predicate = new
+                    true
+                } else {
+                    false
+                }
+            is Conditional ->
+                when (old) {
+                    parent.thenExpression -> {
+                        parent.thenExpression = new
+                        true
+                    }
+                    parent.elseExpression -> {
+                        parent.elseExpression = new
+                        true
+                    }
+                    else -> false
+                }
+            is DoWhile ->
+                if (parent.condition == old) {
+                    parent.condition = new
+                    true
+                } else {
+                    false
+                }
+            is IfElse -> {
+                parent.condition = new
+                true
+            }
+            is InitializerList -> {
+                val idx = parent.initializerEdges.indexOfFirst { it.end == old }
+                if (idx != -1) {
+                    old.unregisterTypeObserver(parent)
+                    parent.initializerEdges[idx].end = new
+                    new.registerTypeObserver(parent)
+                    new.access = parent.access
+                    true
+                } else {
+                    false
+                }
+            }
+            is KeyValue ->
+                if (parent.key == old) {
+                    parent.key = new
+                    true
+                } else if (parent.value == old) {
+                    parent.value = new
+                    true
+                } else {
+                    false
+                }
+            is MemberAccess ->
+                if (parent.base == old) {
+                    parent.base = new
+                    true
+                } else {
+                    false
+                }
+            is Parameter ->
+                if (parent.default == old) {
+                    parent.default = new
+                    true
+                } else {
+                    false
+                }
+            is Return -> parent.returnValueEdges.replace(old, new)
+            is Subscription ->
+                if (parent.arrayExpression == old) {
+                    parent.arrayExpression = new
+                    true
+                } else if (parent.subscriptExpression == old) {
+                    parent.subscriptExpression = new
+                    true
+                } else {
+                    false
+                }
+            is Throw ->
+                when {
+                    parent.exception == old -> {
+                        parent.exception = new
+                        true
+                    }
+                    parent.parentException == old -> {
+                        parent.parentException = new
+                        true
+                    }
+                    else -> false
+                }
+            // Setting the input of these nodes already propagates their access value to the new
+            // input (see exchangeTypeObserverWithAccessPropagation), so we do not need to do it
+            // here
+            is UnaryOperator ->
+                if (parent.input == old) {
+                    parent.input = new
+                    true
+                } else {
+                    false
+                }
+            is PointerDereference ->
+                if (parent.input == old) {
+                    parent.input = new
+                    true
+                } else {
+                    false
+                }
+            is PointerReference ->
+                if (parent.input == old) {
+                    parent.input = new
+                    true
+                } else {
+                    false
+                }
+            is While -> {
+                parent.condition = new
+                true
+            }
+            is HasInitializer -> {
+                parent.initializer = new
+                true
+            }
+            is Record -> parent.statementEdges.replace(old, new)
+            is Namespace -> parent.statementEdges.replace(old, new)
+            is TranslationUnit -> parent.statementEdges.replace(old, new)
+            is Label -> parent.statementEdges.replace(old, new)
+            is ForEach -> parent.statementEdges.replace(old, new)
+            is Block -> parent.statementEdges.replace(old, new)
+            is For -> parent.statementEdges.replace(old, new)
+            else -> {
+                Pass.log.error(
+                    "Parent AST node is not an argument or statement holder. Cannot replace node. Further analysis might not be entirely accurate."
+                )
+                return false
+            }
+        }
+    if (!success) {
+        Pass.log.error(
+            "Replacing expression $old was not successful. Further analysis might not be entirely accurate."
+        )
+    } else {
+        // Store any eventual EOG nodes and disconnect old node
+        val oldNextEOG = old.getExitNextEOG().toSet()
+        val oldPrevEOG = old.getStartingPrevEOG().toSet()
+        val hasEOG =
+            oldNextEOG.isNotEmpty() ||
+                oldPrevEOG.isNotEmpty() ||
+                old.prevEOG.isNotEmpty() ||
+                old.nextEOG.isNotEmpty()
+        old.disconnectFromGraph()
+
+        if (hasEOG) {
+            // We actively re-trigger the EOG pass to handle the new node but only if it has already
+            // been run before. To figure this out, we check if there's some sort of EOG edges
+            // somewhere. This is required because we
+            // cannot set the currentPredecessors with the incremental building logic.
+            val eogPass = EvaluationOrderGraphPass(provider.ctx)
+            // Set the currentPredecessors to the old prevEOG nodes. This is necessary because the
+            // EOGPass takes these nodes to connect the first node in the children to the EOG and
+            // then
+            // constructs the remaining EOG edges in the new node's AST children.
+            eogPass.currentPredecessors.addAll(oldPrevEOG)
+            eogPass.handleEOG(new)
+            // For the old EOG predecessors, we need to set the new exit node of the EOG of this
+            // subgraph. These are stored in the currentPredecessors of the EOGPass.
+            oldNextEOG.forEach {
+                // TODO: It may be necessary for some nodes to also add properties (e.g. branches)
+                // to the EOG edges but we do not have access to this information here.
+                it.prevEOG = eogPass.currentPredecessors
+            }
+            eogPass.cleanup()
+        }
+
+        // Also move over any type observers. We need to iterate over a snapshot (copy) of the
+        // observers here, since unregisterTypeObserver structurally mutates the very
+        // (IdentityHashMap-backed) typeObservers set we would otherwise be iterating over directly,
+        // which throws a ConcurrentModificationException as soon as there is more than one
+        // observer.
+        old.typeObservers.toList().forEach {
+            old.unregisterTypeObserver(it)
+            new.registerTypeObserver(it)
+        }
+
+        old.astParent = null
+        new.astParent = parent
+
+        // Make sure to inform the walker about our change
+        this.registerReplacement(old, new)
+    }
+
+    return success
+}
+
+/**
+ * Copies the properties of this [Call] to the given [call] and sets the `call.callee` to [callee].
+ * Note that the ast children are not duplicated. This means that their `astParent` will now point
+ * to [call].
+ */
+private fun Call.duplicateTo(call: Call, callee: Reference) {
+    call.language = this.language
+    call.scope = this.scope
+    call.argumentEdges.clear()
+    // This is required to set the astParent of the arguments to the new edge.
+    this.argumentEdges.forEach { existingEdge ->
+        call.argumentEdges.add(existingEdge.end) { name = existingEdge.name }
+    }
+    call.type = this.type
+    call.assignedTypes = this.assignedTypes
+    @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
+    call.copyCodeFrom(this)
+    call.location = this.location
+    call.argumentIndex = this.argumentIndex
+    call.annotations = this.annotations
+    call.comment = this.comment
+    call.callee = callee
+    callee.resolutionHelper = call
+    call.isImplicit = this.isImplicit
+    call.isInferred = this.isInferred
+}
+
+/**
+ * Creates a new [Call] with the same properties (e.g. ast childre, etc.) except from DFG and EOG
+ * edges as [this]. It sets the [Call.callee] to [callee].
+ */
+fun MemberCall.toCall(callee: Reference): Call {
+    val call = Call()
+    duplicateTo(call, callee)
+    call.arguments.forEach { it.astParent = call }
+
+    return call
+}
+
+/**
+ * Creates a new [MemberCall] with the same properties (e.g. ast children, etc.) except from DFG and
+ * EOG edges as [this]. It sets the [MemberCall.callee] to [callee].
+ */
+fun Call.toMemberCall(callee: MemberAccess): MemberCall {
+    val call = MemberCall()
+    duplicateTo(call, callee)
+    call.arguments.forEach { it.astParent = call }
+
+    return call
+}
+
+/**
+ * Creates a new [Construction] with the same properties (e.g. ast children, etc.) except from DFG
+ * and EOG edges as [this]. It sets the [Construction.callee] to [callee].
+ */
+fun Call.toConstruct(callee: Reference): Construction {
+    val construct = Construction()
+    duplicateTo(construct, callee)
+    construct.arguments.forEach { it.astParent = construct }
+
+    return construct
 }

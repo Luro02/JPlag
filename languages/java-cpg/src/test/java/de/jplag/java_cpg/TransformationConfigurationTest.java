@@ -3,8 +3,11 @@ package de.jplag.java_cpg;
 import static de.jplag.SharedTokenType.FILE_END;
 import static de.jplag.java_cpg.CpgNormalization.DFG_NORMALIZATION;
 import static de.jplag.java_cpg.token.CpgTokenType.ASSERT_STATEMENT;
+import static de.jplag.java_cpg.token.CpgTokenType.ASSIGNMENT;
 import static de.jplag.java_cpg.token.CpgTokenType.ENUM_ELEMENT;
 import static de.jplag.java_cpg.token.CpgTokenType.FOR_STATEMENT;
+import static de.jplag.java_cpg.token.CpgTokenType.METHOD_CALL;
+import static de.jplag.java_cpg.token.CpgTokenType.NEW_ARRAY;
 import static de.jplag.java_cpg.token.CpgTokenType.RECORD_DECL_BEGIN;
 import static de.jplag.java_cpg.token.CpgTokenType.VARIABLE_DECL;
 import static de.jplag.java_cpg.token.CpgTokenType.WHILE_STATEMENT;
@@ -154,6 +157,39 @@ class TransformationConfigurationTest {
         assertEquals(tokens(conversionAndDfg, whileLoop, true), tokens(conversionAndDfg, forLoop, true));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void dfgNormalizationKeepsBothConvertedLoopsAndTheirCall(boolean braced) throws Exception {
+        String innerLoop = "for (int j = 0; j < limit; j++) System.out.println(j);";
+        String body = braced ? "{ " + innerLoop + " }" : innerLoop;
+        Path file = source("NestedLoops", "static void sample(int limit) { for (int i = 0; i < limit; i++) " + body + " }");
+        var language = new JavaCpgLanguage().withNormalizations(List.of(forStatementToWhileStatement, DFG_NORMALIZATION));
+
+        var loopAndCallTokens = tokens(language, file, true).stream().filter(type -> type == WHILE_STATEMENT || type == METHOD_CALL).toList();
+        assertEquals(List.of(WHILE_STATEMENT, WHILE_STATEMENT, METHOD_CALL), loopAndCallTokens);
+    }
+
+    @Test
+    void dfgNormalizationKeepsEquallyRankedIndependentStatementsInSourceOrder() throws Exception {
+        // More than two predecessors, so the call's incoming dataflow edges are not kept in insertion order.
+        Path file = source("EqualDeclarations", """
+                static void sample() {
+                    int first = 1;
+                    int second = 2;
+                    int third = 3;
+                    int fourth = 4;
+                    int fifth = 5;
+                    int sixth = 6;
+                    System.out.println(first + second + third + fourth + fifth + sixth);
+                }
+                """);
+        var language = new JavaCpgLanguage().withNormalizations(List.of(DFG_NORMALIZATION));
+
+        var declarationLines = language.parse(Set.of(file), true).stream().filter(token -> token.getType() == VARIABLE_DECL)
+                .map(token -> token.getLine()).toList();
+        assertEquals(List.of(2, 3, 4, 5, 6, 7), declarationLines);
+    }
+
     @Test
     void assertionRemovalIsSelectableAndRespectsTheNormalizationFlag() throws Exception {
         Path file = source("Assertions", "static void sample() { int checked = 1; int message = 2; System.out.println(0); "
@@ -173,6 +209,51 @@ class TransformationConfigurationTest {
         assertFalse(removed.contains(ASSERT_STATEMENT));
         assertEquals(tokens(obligatoryOnly, withoutAssertions, true), removed);
         assertTrue(removed.contains(VARIABLE_DECL));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"for (int once = tick(); again; again = false) { result += once; }",
+            "{ int once = tick(); while (again) { result += once; again = false; } }"})
+    void singleUseInliningMovesAnInitializerIntoARepeatingLoop(String loop) throws Exception {
+        Path file = source("LoopInitializer", """
+                static int calls;
+                static int tick() { return ++calls; }
+                static int sample(boolean again) {
+                    int result = 0;
+                    %s
+                    { int once = 2; result += once; }
+                    return result;
+                }
+                """.formatted(loop));
+        var language = new JavaCpgLanguage().withNormalizations(List.of(forStatementToWhileStatement, inlineSingleUseVariable));
+
+        // Accepted behaviour: the call moves into the loop body, so it is evaluated once per iteration.
+        var declarationsLoopAndCall = tokens(language, file, true).stream()
+                .filter(type -> type == VARIABLE_DECL || type == WHILE_STATEMENT || type == METHOD_CALL).toList();
+        assertEquals(List.of(VARIABLE_DECL, WHILE_STATEMENT, METHOD_CALL), declarationsLoopAndCall);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"for (int index = value; index > 0; index--) { System.out.println(index); }",
+            "for (int item : values(value)) { System.out.println(item); }"})
+    void singleUseInliningWorksInLoopSetup(String loop) throws Exception {
+        Path file = source("LoopSetup", """
+                static int[] values(int value) { return new int[] { value }; }
+                static void sample() { int value = 1; %s }
+                """.formatted(loop));
+        var language = new JavaCpgLanguage().withNormalizations(List.of(inlineSingleUseVariable));
+
+        assertEquals(2, tokens(language, file, false).stream().filter(type -> type == VARIABLE_DECL).count());
+        assertEquals(1, tokens(language, file, true).stream().filter(type -> type == VARIABLE_DECL).count());
+    }
+
+    @Test
+    void singleUseInliningStillWorksWithinAnIteration() throws Exception {
+        Path file = source("SameIteration", "static void sample(boolean again) { while (again) { int once = 1; System.out.println(once); } }");
+        var language = new JavaCpgLanguage().withNormalizations(List.of(inlineSingleUseVariable));
+
+        assertTrue(tokens(language, file, false).contains(VARIABLE_DECL));
+        assertFalse(tokens(language, file, true).contains(VARIABLE_DECL));
     }
 
     @Test
@@ -225,6 +306,27 @@ class TransformationConfigurationTest {
     }
 
     @Test
+    void dfgNormalizationKeepsWritesToStaticFieldsInOrder() throws Exception {
+        // Neither field is read in this method, but other methods can observe both writes, and `fill` needs `cache` allocated
+        // first.
+        Path file = source("StaticFields", """
+                static int[] cache;
+                static int[] unused;
+                static void fill(int n) { for (int i = 0; i < n; i++) { cache[i] = i; } }
+                static void sample(int n) {
+                    cache = new int[n];
+                    unused = new int[n];
+                    fill(n);
+                }
+                """);
+        var language = new JavaCpgLanguage().withNormalizations(List.of(DFG_NORMALIZATION));
+
+        var sampleTokens = language.parse(Set.of(file), true).stream().filter(token -> token.getLine() >= 5 && token.getLine() <= 7)
+                .map(token -> token.getType()).toList();
+        assertEquals(List.of(ASSIGNMENT, NEW_ARRAY, ASSIGNMENT, NEW_ARRAY, METHOD_CALL), sampleTokens);
+    }
+
+    @Test
     void dfgNormalizationStillRemovesUnusedLiteralArrayInitializers() throws Exception {
         Path file = source("LiteralArray", "static void report() { int[] unused = { 1, 2 }; }");
         var language = new JavaCpgLanguage().withNormalizations(List.of(DFG_NORMALIZATION));
@@ -260,6 +362,35 @@ class TransformationConfigurationTest {
 
         assertTrue(tokens(language, file, false).contains(VARIABLE_DECL));
         assertFalse(tokens(language, file, true).contains(VARIABLE_DECL));
+    }
+
+    @Test
+    void chainedSingleUseInliningKeepsTheInlinedCall() throws Exception {
+        Path file = source("InliningChain", """
+                static int compute(int size) { return size; }
+                static int sample(int size) { int created = compute(size); int copy = created; return copy; }
+                """);
+        var language = new JavaCpgLanguage().withNormalizations(List.of(inlineSingleUseVariable));
+
+        var plain = tokens(language, file, false);
+        var normalized = tokens(language, file, true);
+        assertFalse(normalized.contains(VARIABLE_DECL));
+        assertEquals(plain.stream().filter(type -> type == METHOD_CALL).count(), normalized.stream().filter(type -> type == METHOD_CALL).count());
+    }
+
+    @Test
+    void singleUseInliningKeepsAnInitializerWithAnUnresolvedDependency() throws Exception {
+        Path file = source("UnresolvedDependency", """
+                static int sample(int number) {
+                    String text = Integer.toString(number);
+                    String result = "";
+                    for (int i = text.length(); i > 0; i--) result += i;
+                    return Integer.parseInt(result);
+                }
+                """);
+        var language = new JavaCpgLanguage().withNormalizations(List.of(inlineSingleUseVariable));
+
+        assertEquals(tokens(language, file, false), tokens(language, file, true));
     }
 
     @Test

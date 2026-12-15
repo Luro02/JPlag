@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -72,10 +73,11 @@ public abstract class GraphPatternBuilder {
 
     /**
      * Creates a {@link PatternModification} that adds the {@link MatchProperty} to a {@link NodePattern} that the assigned
-     * value is unchanged between the evaluation of the two given {@link Node}s.
-     * @param startRole the role of the starting node role
-     * @param endRole the role of the end node role
-     * @param <T> the type of
+     * value is unchanged between the evaluation of the two given {@link Node}s. The check rejects the candidate if a
+     * dependency cannot be resolved.
+     * @param startRole the role of the starting node
+     * @param endRole the role of the end node
+     * @param <T> the type of the node that provides the assigned value
      * @return the pattern modification
      */
     public static <T extends Node> PatternModification<T> assignedValueStableBetween(Role startRole, Role endRole) {
@@ -594,8 +596,12 @@ public abstract class GraphPatternBuilder {
             NodePattern<Node> startNP = patterns.getPattern(startRole, Node.class);
             NodePattern<Node> endNP = patterns.getPattern(endRole, Node.class);
             MatchProperty<T> matchProperty = (t, match) -> {
-                Set<Node> assignNodes = PatternUtil.dfgReferences(t);
-                // s is a constant term
+                Optional<Set<Node>> dependencies = PatternUtil.dfgReferences(t);
+                if (dependencies.isEmpty()) {
+                    return false;
+                }
+
+                Set<Node> assignNodes = dependencies.get();
                 if (assignNodes.isEmpty()) {
                     return true;
                 }

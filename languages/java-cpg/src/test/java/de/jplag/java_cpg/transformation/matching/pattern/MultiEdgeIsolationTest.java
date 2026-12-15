@@ -19,9 +19,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.declarations.FunctionDeclaration;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.CallExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Expression;
+import de.fraunhofer.aisec.cpg.graph.declarations.Function;
+import de.fraunhofer.aisec.cpg.graph.expressions.Call;
+import de.fraunhofer.aisec.cpg.graph.expressions.Expression;
 import de.jplag.java_cpg.transformation.GraphTransformation.Builder.RelationComparisonFunction;
 import de.jplag.java_cpg.transformation.Role;
 import de.jplag.java_cpg.transformation.matching.edges.AnyOfNEdge;
@@ -32,7 +32,7 @@ class MultiEdgeIsolationTest {
 
     @Test
     void sequenceIndicesBelongToRelationsRatherThanSharedEdgesOrChildPatterns() {
-        var child = NodePattern.forNodeType(FunctionDeclaration.class);
+        var child = NodePattern.forNodeType(Function.class);
         var first = new RelatedOneToNNode<>(child, CALL_EXPRESSION__INVOKES);
         var third = new RelatedOneToNNode<>(child, CALL_EXPRESSION__INVOKES, 2);
 
@@ -45,8 +45,8 @@ class MultiEdgeIsolationTest {
 
     @Test
     void matchingResolvesTheRelationPlaceholder() {
-        var parent = NodePattern.forNodeType(CallExpression.class);
-        var child = NodePattern.forNodeType(FunctionDeclaration.class);
+        var parent = NodePattern.forNodeType(Call.class);
+        var child = NodePattern.forNodeType(Function.class);
         var relation = new RelatedOneToNNode<>(child, CALL_EXPRESSION__INVOKES);
         var match = new Match(new SimpleGraphPattern<>(parent, new PatternRegistry()));
 
@@ -61,7 +61,7 @@ class MultiEdgeIsolationTest {
     void transformationComparisonPreservesConsecutiveIndices() {
         var pattern = new ArgumentPatternBuilder().build();
         Collection<Integer> indices = new ArrayList<>();
-        pattern.getRoot().handleRelationships(NodePattern.forNodeType(CallExpression.class), new RelationComparisonFunction() {
+        pattern.getRoot().handleRelationships(NodePattern.forNodeType(Call.class), new RelationComparisonFunction() {
             @Override
             public <T extends Node, T1 extends T, T2 extends T, P extends Node> void compare(NodePattern<T1> source, NodePattern<T2> target,
                     NodePattern<? extends P> parent, CpgEdge<P, T> incomingEdge) {
@@ -77,8 +77,8 @@ class MultiEdgeIsolationTest {
     void reusingAConsecutiveModificationDoesNotChangeEarlierPatterns() {
         var builder = new ArgumentPatternBuilder();
         var sequence = builder.consecutiveArguments();
-        var first = builder.create(CallExpression.class, TestRole.ROOT, sequence);
-        var second = new ArgumentPatternBuilder().create(CallExpression.class, TestRole.ROOT, sequence);
+        var first = builder.create(Call.class, TestRole.ROOT, sequence);
+        var second = new ArgumentPatternBuilder().create(Call.class, TestRole.ROOT, sequence);
 
         assertSequenceMatch(first, arguments());
         assertSequenceMatch(second, arguments());
@@ -119,19 +119,19 @@ class MultiEdgeIsolationTest {
         }
     }
 
-    private static CallExpression arguments() {
-        var call = new CallExpression();
-        var prefix = new CallExpression();
+    private static Call arguments() {
+        var call = new Call();
+        var prefix = new Call();
         prefix.setCode("prefix");
-        var first = new CallExpression();
+        var first = new Call();
         first.setCode("first");
-        var second = new CallExpression();
+        var second = new Call();
         second.setCode("second");
         call.setArguments(List.of(prefix, first, second));
         return call;
     }
 
-    private static void assertSequenceMatch(SimpleGraphPattern<CallExpression> pattern, CallExpression call) {
+    private static void assertSequenceMatch(SimpleGraphPattern<Call> pattern, Call call) {
         var matches = pattern.recursiveMatch(call);
         assertEquals(1, matches.size());
         assertSame(call.getArguments().get(1), matches.getFirst().get(pattern.getPattern(TestRole.FIRST)));
@@ -140,11 +140,11 @@ class MultiEdgeIsolationTest {
 
     private static final class ArgumentPatternBuilder extends GraphPatternBuilder {
         @Override
-        public SimpleGraphPattern<CallExpression> build() {
-            return create(CallExpression.class, TestRole.ROOT, consecutiveArguments());
+        public SimpleGraphPattern<Call> build() {
+            return create(Call.class, TestRole.ROOT, consecutiveArguments());
         }
 
-        private PatternModification<CallExpression> consecutiveArguments() {
+        private PatternModification<Call> consecutiveArguments() {
             return relatedConsecutive(CALL_EXPRESSION__ARGUMENTS, Expression.class,
                     node(Expression.class, TestRole.FIRST, property(node -> "first".equals(node.getCode()))),
                     node(Expression.class, TestRole.SECOND, property(node -> "second".equals(node.getCode()))));

@@ -2,9 +2,13 @@ package de.jplag.java_cpg;
 
 import static de.jplag.java_cpg.transformation.TransformationRepository.forStatementToWhileStatement;
 import static de.jplag.java_cpg.transformation.TransformationRepository.inlineSingleUseVariable;
+import static de.jplag.java_cpg.transformation.TransformationRepository.moveConstantToOnlyUsingClass;
 import static de.jplag.java_cpg.transformation.TransformationRepository.removeAssertion;
 import static de.jplag.java_cpg.transformation.TransformationRepository.removeOptionalGetCall;
+import static de.jplag.java_cpg.transformation.TransformationRepository.removeOptionalOfCall;
+import static de.jplag.java_cpg.transformation.TransformationRepository.removeUnusedVariableDeclaration;
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.BLOCK__STATEMENTS;
+import static de.jplag.java_cpg.transformation.matching.edges.Edges.FIELD_DECLARATION__QUALIFYING_RECORD;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -14,12 +18,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -28,28 +36,40 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import de.fraunhofer.aisec.cpg.TranslationContext;
 import de.fraunhofer.aisec.cpg.TranslationResult;
+import de.fraunhofer.aisec.cpg.graph.AstNode;
+import de.fraunhofer.aisec.cpg.graph.Name;
 import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.declarations.FieldDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.FunctionDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.VariableDeclaration;
-import de.fraunhofer.aisec.cpg.graph.edge.Properties;
-import de.fraunhofer.aisec.cpg.graph.statements.AssertStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.DeclarationStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.ForStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.IfStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.ReturnStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.WhileStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.BinaryOperator;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Block;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.CallExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Reference;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.UnaryOperator;
+import de.fraunhofer.aisec.cpg.graph.declarations.Field;
+import de.fraunhofer.aisec.cpg.graph.declarations.Function;
+import de.fraunhofer.aisec.cpg.graph.declarations.Record;
+import de.fraunhofer.aisec.cpg.graph.declarations.Variable;
+import de.fraunhofer.aisec.cpg.graph.edges.flows.ContextSensitiveDataflow;
+import de.fraunhofer.aisec.cpg.graph.edges.flows.Dataflow;
+import de.fraunhofer.aisec.cpg.graph.edges.flows.FieldDataflowGranularity;
+import de.fraunhofer.aisec.cpg.graph.edges.flows.FullDataflowGranularity;
+import de.fraunhofer.aisec.cpg.graph.edges.flows.Granularity;
+import de.fraunhofer.aisec.cpg.graph.expressions.Assert;
+import de.fraunhofer.aisec.cpg.graph.expressions.BinaryOperator;
+import de.fraunhofer.aisec.cpg.graph.expressions.Block;
+import de.fraunhofer.aisec.cpg.graph.expressions.Call;
+import de.fraunhofer.aisec.cpg.graph.expressions.CatchClause;
+import de.fraunhofer.aisec.cpg.graph.expressions.DeclarationStatement;
+import de.fraunhofer.aisec.cpg.graph.expressions.For;
+import de.fraunhofer.aisec.cpg.graph.expressions.IfElse;
+import de.fraunhofer.aisec.cpg.graph.expressions.MemberAccess;
+import de.fraunhofer.aisec.cpg.graph.expressions.Reference;
+import de.fraunhofer.aisec.cpg.graph.expressions.Return;
+import de.fraunhofer.aisec.cpg.graph.expressions.Throw;
+import de.fraunhofer.aisec.cpg.graph.expressions.UnaryOperator;
+import de.fraunhofer.aisec.cpg.graph.expressions.While;
+import de.fraunhofer.aisec.cpg.graph.types.ObjectType;
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker;
 import de.jplag.ParsingException;
 import de.jplag.java_cpg.transformation.GraphTransformation;
 import de.jplag.java_cpg.transformation.TransformationRepository;
 import de.jplag.java_cpg.transformation.matching.CpgIsomorphismDetector;
 import de.jplag.java_cpg.transformation.matching.edges.CpgNthEdge;
+import de.jplag.java_cpg.transformation.matching.edges.EdgeUtil;
 import de.jplag.java_cpg.transformation.matching.pattern.GraphPattern;
 import de.jplag.java_cpg.transformation.matching.pattern.Match;
 import de.jplag.java_cpg.transformation.operations.GraphMutationContext;
@@ -67,9 +87,8 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
     private Path directory;
 
     static Stream<Arguments> provideTuples() {
-        return Stream.of(
-                Arguments.of("UnusedVariableDeclaration.java", TransformationRepository.removeUnusedVariableDeclaration, VariableDeclaration.class),
-                Arguments.of("IfElseWithNegatedCondition.java", TransformationRepository.ifWithNegatedConditionResolution, IfStatement.class));
+        return Stream.of(Arguments.of("UnusedVariableDeclaration.java", TransformationRepository.removeUnusedVariableDeclaration, Variable.class),
+                Arguments.of("IfElseWithNegatedCondition.java", TransformationRepository.ifWithNegatedConditionResolution, IfElse.class));
     }
 
     @ParameterizedTest
@@ -84,7 +103,7 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
         detector = new CpgIsomorphismDetector();
         detector.loadGraph(graph);
 
-        instantiate(transformation);
+        instantiate(transformation, graph.getFinalCtx());
 
     }
 
@@ -106,6 +125,284 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
         assertInstanceOf(BinaryOperator.class, expression.getRhs());
     }
 
+    @Test
+    void unusedDeclarationRemovalKeepsTryResources() throws Exception {
+        var graph = translate("""
+                class Example {
+                    static class Resource implements AutoCloseable { public void close() {} }
+                    static void use(Object value) {}
+                    static void test() {
+                        int plain = 1;
+                        try (Resource unread = new Resource()) { int insideTry = 2; }
+                        try (Resource read = new Resource()) { use(read); }
+                        try (Resource first = new Resource(); Resource second = new Resource()) { use(second); }
+                        try (Resource outer = new Resource()) {
+                            try (Resource nested = new Resource()) { int nestedLocal = 3; }
+                        }
+                    }
+                }
+                """, removeUnusedVariableDeclaration);
+
+        var remaining = SubgraphWalker.INSTANCE.flattenAST(testFunction(graph), node -> false).stream().filter(Variable.class::isInstance)
+                .map(variable -> variable.getName().getLocalName()).collect(Collectors.toSet());
+        assertTrue(remaining.containsAll(Set.of("unread", "read", "first", "second", "outer", "nested")), remaining::toString);
+        assertTrue(Collections.disjoint(remaining, Set.of("plain", "insideTry", "nestedLocal")), remaining::toString);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Origin.VALUE + Origin.VALUE + Origin.VALUE", "defining.Origin.VALUE + defining.Origin.VALUE + defining.Origin.VALUE",
+            "VALUE + VALUE + VALUE", "VALUE + Origin.VALUE + VALUE"})
+    void constantRelocationKeepsEveryUseBoundToTheMovedField(String expression) throws Exception {
+        var graph = relocateConstant("class Destination { int read() { return " + expression + "; } }");
+        var origin = findRecord(graph, "Origin");
+        var destination = findRecord(graph, "Destination");
+
+        assertTrue(origin.getFields().isEmpty());
+        var field = destination.getFields().getFirst();
+        assertSame(destination, field.getAstParent());
+        assertSame(destination, field.getScope().getAstNode());
+        assertEquals(destination.getName(), field.getName().getParent());
+        assertEquals(3, field.getUsages().size());
+        for (var usage : assertConstantUses(destination, field, 3)) {
+            assertEquals(field.getName(), usage.getName());
+            var incoming = usage.getPrevDFGEdges().stream().filter(edge -> edge.getStart() == field).findFirst().orElseThrow();
+            assertTrue(field.getNextDFGEdges().contains(incoming));
+        }
+    }
+
+    @Test
+    void constantRelocationKeepsAFieldUsedFromDifferentRecordsInItsOwner() throws Exception {
+        var graph = relocateConstant("""
+                class Destination { int read() { return VALUE; } }
+                class Other { int read() { return Origin.VALUE; } }
+                """);
+        var origin = findRecord(graph, "Origin");
+        var destination = findRecord(graph, "Destination");
+        var other = findRecord(graph, "Other");
+
+        var field = origin.getFields().getFirst();
+        assertSame(origin, field.getAstParent());
+        assertSame(origin, field.getScope().getAstNode());
+        assertTrue(destination.getFields().isEmpty());
+        assertTrue(other.getFields().isEmpty());
+        assertConstantUses(destination, field, 1);
+        assertConstantUses(other, field, 1);
+    }
+
+    @Test
+    void constantRelocationKeepsAFieldAccessWithAnEvaluatedReceiverInItsOwner() throws Exception {
+        var graph = relocateConstant("""
+                class Destination {
+                    Origin receiver() { return null; }
+                    int read() { return receiver().VALUE; }
+                }
+                """);
+        var origin = findRecord(graph, "Origin");
+        var destination = findRecord(graph, "Destination");
+
+        var field = origin.getFields().getFirst();
+        var usage = assertInstanceOf(MemberAccess.class, assertConstantUses(destination, field, 1).getFirst());
+        assertInstanceOf(Call.class, usage.getBase());
+        assertTrue(destination.getFields().isEmpty());
+    }
+
+    @Test
+    void constantRelocationMovesTheFieldSymbolToTheDestinationScope() throws Exception {
+        var graph = relocateConstant("class Destination { int read() { return Origin.VALUE; } }");
+        var origin = findRecord(graph, "Origin");
+        var destination = findRecord(graph, "Destination");
+        var scopeManager = graph.getFinalCtx().getScopeManager();
+
+        var field = destination.getFields().getFirst();
+        assertEquals(0, symbolEntries(scopeManager.lookupScope(origin).getSymbols(), field));
+        assertEquals(1, symbolEntries(scopeManager.lookupScope(destination).getSymbols(), field));
+    }
+
+    @Test
+    void requalifyingAFieldReattachesEveryIncidentDataflowEdgeObject() throws Exception {
+        var fixture = memberAccessFixture();
+        var affected = Collections.<Node>newSetFromMap(new IdentityHashMap<>());
+        affected.add(fixture.field());
+        affected.addAll(fixture.field().getUsages());
+        fixture.accesses().forEach(access -> affected.add(access.getBase()));
+        var before = dataflowSnapshot(affected);
+
+        FIELD_DECLARATION__QUALIFYING_RECORD.setter().accept(fixture.field(), fixture.destination());
+
+        assertEquals(before.keySet(), dataflowSnapshot(affected).keySet());
+        for (var entry : before.entrySet()) {
+            Dataflow edge = entry.getKey();
+            assertSame(entry.getValue().start(), edge.getStart());
+            assertSame(entry.getValue().end(), edge.getEnd());
+            assertSame(entry.getValue().type(), edge.getClass());
+            assertSame(entry.getValue().granularity(), edge.getGranularity());
+            assertEquals(entry.getValue().name(), edge.getName());
+            assertEquals(1, identityCount(edge.getStart().getNextDFGEdges(), edge));
+            assertEquals(1, identityCount(edge.getEnd().getPrevDFGEdges(), edge));
+            // Endpoint names feed the edge hash: a hash-based lookup fails if the edge sits in a stale bucket.
+            assertTrue(edge.getStart().getNextDFGEdges().contains(edge));
+            assertTrue(edge.getEnd().getPrevDFGEdges().contains(edge));
+        }
+        assertTrue(fixture.sink().getPrevDFGEdges().size() > 2, "the sink must use hash-based storage");
+    }
+
+    @Test
+    void requalifyingAFieldRetargetsMemberAccessReceiversToTheNewOwner() throws Exception {
+        var fixture = memberAccessFixture();
+        assertTrue(EdgeUtil.canRequalifyFieldUsages(fixture.field()));
+
+        FIELD_DECLARATION__QUALIFYING_RECORD.setter().accept(fixture.field(), fixture.destination());
+
+        assertEquals(new Name("VALUE", fixture.destination().getName(), "."), fixture.field().getName());
+        for (var access : fixture.accesses()) {
+            assertSame(fixture.field(), access.getRefersTo());
+            assertEquals(fixture.field().getName(), access.getName());
+            var base = assertInstanceOf(Reference.class, access.getBase());
+            assertSame(fixture.destination(), base.getRefersTo());
+            assertEquals(fixture.destination().getName(), base.getName());
+            var type = assertInstanceOf(ObjectType.class, base.getType());
+            assertSame(fixture.destination(), type.getRecordDeclaration());
+            assertEquals(fixture.destination().getName(), type.getName());
+        }
+        for (var usage : fixture.field().getUsages()) {
+            assertSame(fixture.field(), usage.getRefersTo());
+        }
+    }
+
+    /**
+     * Parsed Java yields flat references for class-qualified constants, so receivers that name the defining class are added
+     * as {@link MemberAccess} nodes by hand. Edges with metadata and a sink with more than two incoming edges cover the
+     * hash-based edge storage.
+     */
+    private MemberAccessFixture memberAccessFixture() throws Exception {
+        var graph = translateConstantFixture("class Destination { int read() { return Origin.VALUE + Origin.VALUE + Origin.VALUE; } }");
+        var origin = findRecord(graph, "Origin");
+        var destination = findRecord(graph, "Destination");
+        var field = origin.getFields().getFirst();
+
+        var sink = new Reference();
+        sink.setName(new Name("sink", null, "."));
+        var accesses = new ArrayList<MemberAccess>();
+        for (int i = 0; i < 3; i++) {
+            var base = new Reference();
+            base.setName(origin.getName());
+            base.setRefersTo(origin);
+            base.setType(origin.toType());
+            var access = new MemberAccess();
+            access.setName(field.getName());
+            access.setBase(base);
+            access.setRefersTo(field);
+
+            var partial = new Dataflow(base, access, new FieldDataflowGranularity(field), false, null);
+            partial.setName("partial");
+            base.getNextDFGEdges().add(partial);
+            field.getNextDFGEdges().add(new ContextSensitiveDataflow(field, access, FullDataflowGranularity.INSTANCE, List.of(), false, null));
+            access.getNextDFGEdges().add(new Dataflow(access, sink, FullDataflowGranularity.INSTANCE, false, null));
+            accesses.add(access);
+        }
+        return new MemberAccessFixture(field, destination, List.copyOf(accesses), sink);
+    }
+
+    private record MemberAccessFixture(Field field, Record destination, List<MemberAccess> accesses, Reference sink) {
+    }
+
+    private record DataflowState(Node start, Node end, Class<?> type, Granularity granularity, String name) {
+    }
+
+    private static Map<Dataflow, DataflowState> dataflowSnapshot(Set<Node> nodes) {
+        Map<Dataflow, DataflowState> snapshot = new IdentityHashMap<>();
+        for (Node node : nodes) {
+            for (var edges : List.of(node.getPrevDFGEdges(), node.getNextDFGEdges())) {
+                for (Dataflow edge : edges) {
+                    snapshot.put(edge, new DataflowState(edge.getStart(), edge.getEnd(), edge.getClass(), edge.getGranularity(), edge.getName()));
+                }
+            }
+        }
+        return snapshot;
+    }
+
+    private static long identityCount(Iterable<Dataflow> edges, Dataflow edge) {
+        long count = 0;
+        for (Dataflow candidate : edges) {
+            if (candidate == edge) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static long symbolEntries(Map<String, ? extends List<? extends Node>> symbols, Field field) {
+        return symbols.values().stream().flatMap(List::stream).filter(declaration -> declaration == field).count();
+    }
+
+    private TranslationResult relocateConstant(String classes) throws Exception {
+        return translateConstantFixture(classes, moveConstantToOnlyUsingClass);
+    }
+
+    private TranslationResult translateConstantFixture(String classes, GraphTransformation... transformations) throws Exception {
+        Path origin = Files.createDirectory(directory.resolve("defining")).resolve("Origin.java");
+        Path usage = Files.createDirectory(directory.resolve("using")).resolve("Destination.java");
+        Files.writeString(origin, "package defining; public class Origin { public static final int VALUE = 7; }");
+        Files.writeString(usage, """
+                package using;
+                import defining.Origin;
+                import static defining.Origin.VALUE;
+                """ + classes);
+        var adapter = new CpgAdapter(transformations);
+        adapter.setReorderingEnabled(false);
+        return adapter.translate(Set.of(origin, usage));
+    }
+
+    private static Record findRecord(TranslationResult graph, String name) {
+        return SubgraphWalker.INSTANCE.flattenAST(graph, node -> false).stream().filter(Record.class::isInstance).map(Record.class::cast)
+                .filter(record -> name.equals(record.getName().getLocalName())).findFirst().orElseThrow();
+    }
+
+    private static List<Reference> assertConstantUses(Record record, Field field, int count) {
+        var usages = SubgraphWalker.INSTANCE.flattenAST(record, node -> false).stream().filter(Reference.class::isInstance).map(Reference.class::cast)
+                .filter(usage -> "VALUE".equals(usage.getName().getLocalName())).toList();
+        assertEquals(count, usages.size());
+        for (var usage : usages) {
+            assertSame(field, usage.getRefersTo());
+            assertTrue(field.getUsages().stream().anyMatch(registered -> registered == usage));
+        }
+        return usages;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Optional.of", "java.util.Optional.of", "of"})
+    void optionalFactoryRemovalPreservesTheArgumentRegardlessOfQualification(String factory) throws Exception {
+        var graph = translate("""
+                import java.util.Optional;
+                import static java.util.Optional.of;
+                class Example {
+                    static Optional<String> test(String value) {
+                        return %s(value.trim());
+                    }
+                }
+                """.formatted(factory), removeOptionalOfCall);
+        var function = testFunction(graph);
+
+        assertEquals(List.of("value.trim()"), callsIn(function));
+        assertEogIntegrity(function);
+    }
+
+    @Test
+    void optionalFactoryRemovalKeepsOtherMethods() throws Exception {
+        var graph = translate("""
+                import java.util.Optional;
+                class Example {
+                    static void of(String value) {}
+                    static void test(String value) {
+                        Example.of(value);
+                        Optional.ofNullable(value);
+                    }
+                }
+                """, removeOptionalOfCall);
+
+        assertEquals(2, callsIn(testFunction(graph)).size());
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"&&", "||"})
     void optionalRemovalPreservesShortCircuitBranches(String operator) throws Exception {
@@ -116,27 +413,91 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
         assertInstanceOf(Reference.class, expression.getLhs());
     }
 
+    @Test
+    void optionalRemovalAlsoReplacesAThrownValue() throws Exception {
+        var graph = translate("""
+                import java.util.Optional;
+                class Example {
+                    static void test(Optional<RuntimeException> wrapped) { throw wrapped.get(); }
+                }
+                """, removeOptionalGetCall);
+        var function = testFunction(graph);
+
+        var thrown = SubgraphWalker.INSTANCE.flattenAST(function, node -> false).stream().filter(Throw.class::isInstance).map(Throw.class::cast)
+                .findFirst().orElseThrow();
+        var replacement = assertInstanceOf(Reference.class, thrown.getException());
+        assertEquals("wrapped", replacement.getName().getLocalName());
+        assertSame(thrown, replacement.getAstParent());
+        assertFalse(callsIn(function).stream().anyMatch(code -> code.startsWith("wrapped.get")));
+        assertTrue(reachableFromEntry(function).contains(replacement), "The replacement must lie on the EOG path to the throw");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"while(q) {}", "do {} while(q);"})
     void removingAnInnerLoopKeepsTheOuterBranch(String loop) throws Exception {
         var graph = translate("class Example { static void test(boolean p, boolean q) { if(p) { " + loop + " } int x = 1; } }");
-        var outer = SubgraphWalker.INSTANCE.flattenAST(graph).stream().filter(IfStatement.class::isInstance).map(IfStatement.class::cast).findFirst()
-                .orElseThrow();
+        var function = testFunction(graph);
+        var outer = SubgraphWalker.INSTANCE.flattenAST(function, node -> false).stream().filter(IfElse.class::isInstance).map(IfElse.class::cast)
+                .findFirst().orElseThrow();
+        var condition = outer.getCondition();
         var parent = (Block) outer.getThenStatement();
         var removed = parent.getStatements().getFirst();
-        var unchanged = outer.getNextEOGEdges().stream().filter(edge -> !Boolean.TRUE.equals(edge.getProperty(Properties.BRANCH))).toList();
+        var notTaken = condition.getNextEOGEdges().stream().filter(edge -> Boolean.FALSE.equals(edge.getBranch())).findFirst().orElseThrow();
+        var continuation = outer.getNextEOGEdges().getFirst();
+        var followingStatement = continuation.getEnd();
 
         try (var context = new GraphMutationContext()) {
             RemoveOperation.apply(parent, removed, new CpgNthEdge<>(BLOCK__STATEMENTS, 0), true, context);
         }
 
         assertTrue(parent.getStatements().isEmpty());
-        assertEquals(unchanged.size() + 1, outer.getNextEOGEdges().size());
-        unchanged.forEach(edge -> assertTrue(outer.getNextEOGEdges().stream().anyMatch(candidate -> candidate == edge)));
-        var taken = outer.getNextEOGEdges().stream().filter(edge -> Boolean.TRUE.equals(edge.getProperty(Properties.BRANCH))).findFirst()
-                .orElseThrow();
+        assertTrue(function.getNextEOG().stream().anyMatch(node -> node == condition));
+        assertEquals(2, condition.getNextEOGEdges().size());
+        var branches = condition.getNextEOGEdges();
+        assertSame(notTaken, branches.stream().filter(edge -> Boolean.FALSE.equals(edge.getBranch())).findFirst().orElseThrow());
+        assertSame(outer, notTaken.getEnd());
+        var taken = branches.stream().filter(edge -> Boolean.TRUE.equals(edge.getBranch())).findFirst().orElseThrow();
         assertSame(parent, taken.getEnd());
-        assertTrue(parent.getPrevEOGEdges().stream().anyMatch(edge -> edge == taken));
+        assertEquals(1, parent.getNextEOGEdges().size());
+        assertSame(outer, parent.getNextEOGEdges().getFirst().getEnd());
+        assertEquals(1, outer.getNextEOGEdges().size());
+        assertSame(continuation, outer.getNextEOGEdges().getFirst());
+        assertSame(followingStatement, continuation.getEnd());
+        assertEogIntegrity(function);
+    }
+
+    @Test
+    void insertingAThrowingBranchKeepsItsExceptionalExit() throws Exception {
+        var graph = translate("""
+                class Example {
+                    void test(boolean fail) {
+                        try {
+                            first();
+                            if (fail) throw new IllegalStateException();
+                            next();
+                        } catch (IllegalStateException ex) {
+                            caught();
+                        }
+                    }
+                    void first() {}
+                    void next() {}
+                    void caught() {}
+                }
+                """);
+        var nodes = SubgraphWalker.INSTANCE.flattenAST(testFunction(graph), node -> false);
+        var throwing = nodes.stream().filter(Throw.class::isInstance).map(Throw.class::cast).findFirst().orElseThrow();
+        var branch = nodes.stream().filter(IfElse.class::isInstance).map(IfElse.class::cast).findFirst().orElseThrow();
+        var destination = nodes.stream().filter(Call.class::isInstance).filter(node -> "first();".equals(node.getCode())).findFirst().orElseThrow();
+        var destinationEntry = TransformationUtil.getEntry(destination);
+        var exceptionalExit = throwing.getNextEOGEdges().stream().filter(edge -> edge.getEnd() instanceof CatchClause).findFirst().orElseThrow();
+
+        try (var context = new GraphMutationContext()) {
+            TransformationUtil.insertBefore(branch, destination, context);
+        }
+
+        assertTrue(throwing.getNextEOGEdges().stream().anyMatch(edge -> edge == exceptionalExit));
+        assertTrue(exceptionalExit.getEnd().getPrevEOGEdges().stream().anyMatch(edge -> edge == exceptionalExit));
+        assertFalse(throwing.getNextEOGEdges().stream().anyMatch(edge -> edge.getEnd() == destinationEntry));
     }
 
     @ParameterizedTest
@@ -152,16 +513,26 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
                 }
                 """, reorder, removeOptionalGetCall);
         var function = testFunction(graph);
-        var nodes = SubgraphWalker.INSTANCE.flattenAST(function);
-        var conditional = nodes.stream().filter(IfStatement.class::isInstance).map(IfStatement.class::cast).findFirst().orElseThrow();
-        var returned = nodes.stream().filter(ReturnStatement.class::isInstance).map(ReturnStatement.class::cast).findFirst().orElseThrow();
+        var nodes = SubgraphWalker.INSTANCE.flattenAST(function, node -> false);
+        var conditional = nodes.stream().filter(IfElse.class::isInstance).map(IfElse.class::cast).findFirst().orElseThrow();
+        var returned = nodes.stream().filter(Return.class::isInstance).map(Return.class::cast).findFirst().orElseThrow();
         var value = assertInstanceOf(Reference.class, returned.getReturnValue());
+        var condition = conditional.getCondition();
+        var thenEntry = TransformationUtil.getEntry(conditional.getThenStatement());
         var thenExit = TransformationUtil.getEogBorders(conditional.getThenStatement()).getExits().getFirst();
 
+        assertTrue(condition.getNextEOGEdges().stream().anyMatch(edge -> Boolean.TRUE.equals(edge.getBranch()) && edge.getEnd() == thenEntry));
+        var incoming = conditional.getPrevEOGEdges();
+        assertEquals(2, incoming.size());
+        assertTrue(incoming.stream().anyMatch(edge -> edge.getStart() == condition && Boolean.FALSE.equals(edge.getBranch())));
+        assertTrue(incoming.stream().anyMatch(edge -> edge.getStart() == thenExit));
+
         assertEquals("wrapped", value.getName().getLocalName());
-        assertEquals(2, value.getPrevEOGEdges().size());
-        assertTrue(value.getPrevEOGEdges().stream().anyMatch(edge -> edge.getStart() == conditional));
-        assertTrue(value.getPrevEOGEdges().stream().anyMatch(edge -> edge.getStart() == thenExit));
+        assertEquals(1, conditional.getNextEOGEdges().size());
+        var continuation = conditional.getNextEOGEdges().getFirst();
+        assertSame(value, continuation.getEnd());
+        assertEquals(1, value.getPrevEOGEdges().size());
+        assertSame(continuation, value.getPrevEOGEdges().getFirst());
         assertTrue(value.getNextEOGEdges().stream().anyMatch(edge -> edge.getEnd() == returned));
         assertEogIntegrity(function);
     }
@@ -181,15 +552,15 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
                 """.formatted(precedingStatement);
         var before = testFunction(translate(source, false, forStatementToWhileStatement));
         var after = testFunction(translate(source, true, forStatementToWhileStatement));
-        var nodes = SubgraphWalker.INSTANCE.flattenAST(after);
-        var loop = nodes.stream().filter(WhileStatement.class::isInstance).map(WhileStatement.class::cast).findFirst().orElseThrow();
+        var nodes = SubgraphWalker.INSTANCE.flattenAST(after, node -> false);
+        var loop = nodes.stream().filter(While.class::isInstance).map(While.class::cast).findFirst().orElseThrow();
         var surrounding = nodes.stream().filter(Block.class::isInstance).map(Block.class::cast)
                 .filter(block -> block.getStatements().stream().anyMatch(statement -> statement == loop)).findFirst().orElseThrow();
         var initialization = surrounding.getStatements().stream().filter(DeclarationStatement.class::isInstance).findFirst().orElseThrow();
 
         assertEquals(callsIn(before), callsIn(after));
         assertEogIntegrity(before);
-        assertFalse(nodes.stream().anyMatch(ForStatement.class::isInstance));
+        assertFalse(nodes.stream().anyMatch(For.class::isInstance));
         assertEogIntegrity(after);
         assertTrue(surrounding.getStatements().indexOf(initialization) < surrounding.getStatements().indexOf(loop),
                 "The loop initializer must remain before the converted loop");
@@ -221,8 +592,8 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
         GraphTransformation[] transformations = convertLoop ? new GraphTransformation[] {forStatementToWhileStatement} : new GraphTransformation[0];
         var before = testFunction(translate(source, false, transformations));
         var after = testFunction(translate(source, true, transformations));
-        var beforeNodes = SubgraphWalker.INSTANCE.flattenAST(before);
-        var afterNodes = SubgraphWalker.INSTANCE.flattenAST(after);
+        var beforeNodes = SubgraphWalker.INSTANCE.flattenAST(before, node -> false);
+        var afterNodes = SubgraphWalker.INSTANCE.flattenAST(after, node -> false);
 
         assertEquals(beforeNodes.stream().map(node -> node.getClass().getSimpleName() + ":" + node.getCode()).sorted().toList(),
                 afterNodes.stream().map(node -> node.getClass().getSimpleName() + ":" + node.getCode()).sorted().toList());
@@ -250,8 +621,8 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
         var before = testFunction(translate(source, false, transformations));
         var after = testFunction(translate(source, true, transformations));
         for (var function : List.of(before, after)) {
-            var nodes = SubgraphWalker.INSTANCE.flattenAST(function);
-            var counters = nodes.stream().filter(VariableDeclaration.class::isInstance).map(VariableDeclaration.class::cast)
+            var nodes = SubgraphWalker.INSTANCE.flattenAST(function, node -> false);
+            var counters = nodes.stream().filter(Variable.class::isInstance).map(Variable.class::cast)
                     .filter(declaration -> "index".equals(declaration.getName().getLocalName())).toList();
             assertEquals(1, counters.size(), "The loop counter declaration must survive");
             var counter = counters.getFirst();
@@ -285,30 +656,30 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
                 }
                 """, reorder, forStatementToWhileStatement);
         var function = testFunction(graph);
-        var nodes = SubgraphWalker.INSTANCE.flattenAST(function);
-        var loops = nodes.stream().filter(WhileStatement.class::isInstance).map(WhileStatement.class::cast).toList();
+        var nodes = SubgraphWalker.INSTANCE.flattenAST(function, node -> false);
+        var loops = nodes.stream().filter(While.class::isInstance).map(While.class::cast).toList();
         assertEquals(2, loops.size());
         Set<Node> counters = Collections.newSetFromMap(new IdentityHashMap<>());
         for (var loop : loops) {
-            var condition = SubgraphWalker.INSTANCE.flattenAST(loop.getCondition()).stream().filter(Reference.class::isInstance)
+            var condition = SubgraphWalker.INSTANCE.flattenAST(loop.getCondition(), node -> false).stream().filter(Reference.class::isInstance)
                     .map(Reference.class::cast).filter(reference -> "index".equals(reference.getName().getLocalName())).findFirst().orElseThrow();
-            var counter = assertInstanceOf(VariableDeclaration.class, condition.getRefersTo());
+            var counter = assertInstanceOf(Variable.class, condition.getRefersTo());
             assertTrue(counters.add(counter), "Sibling loops must have distinct counter declarations");
             assertTrue(nodes.stream().anyMatch(node -> node == counter));
-            SubgraphWalker.INSTANCE.flattenAST(loop).stream().filter(Reference.class::isInstance).map(Reference.class::cast)
+            SubgraphWalker.INSTANCE.flattenAST(loop, node -> false).stream().filter(Reference.class::isInstance).map(Reference.class::cast)
                     .filter(reference -> "index".equals(reference.getName().getLocalName()))
                     .forEach(reference -> assertSame(counter, reference.getRefersTo()));
         }
-        var contribution = nodes.stream().filter(VariableDeclaration.class::isInstance).map(VariableDeclaration.class::cast)
+        var contribution = nodes.stream().filter(Variable.class::isInstance).map(Variable.class::cast)
                 .filter(declaration -> "contribution".equals(declaration.getName().getLocalName())).findFirst().orElseThrow();
         nodes.stream().filter(Reference.class::isInstance).map(Reference.class::cast)
                 .filter(reference -> "contribution".equals(reference.getName().getLocalName()))
                 .forEach(reference -> assertSame(contribution, reference.getRefersTo(), "Nested block bindings must remain intact"));
-        var field = SubgraphWalker.INSTANCE.flattenAST(graph).stream().filter(FieldDeclaration.class::isInstance).map(FieldDeclaration.class::cast)
+        var field = SubgraphWalker.INSTANCE.flattenAST(graph, node -> false).stream().filter(Field.class::isInstance).map(Field.class::cast)
                 .filter(declaration -> "index".equals(declaration.getName().getLocalName())).findFirst().orElseThrow();
-        var returned = nodes.stream().filter(ReturnStatement.class::isInstance).map(ReturnStatement.class::cast).findFirst().orElseThrow();
-        var fieldReference = SubgraphWalker.INSTANCE.flattenAST(returned).stream().filter(Reference.class::isInstance).map(Reference.class::cast)
-                .filter(reference -> "index".equals(reference.getName().getLocalName())).findFirst().orElseThrow();
+        var returned = nodes.stream().filter(Return.class::isInstance).map(Return.class::cast).findFirst().orElseThrow();
+        var fieldReference = SubgraphWalker.INSTANCE.flattenAST(returned, node -> false).stream().filter(Reference.class::isInstance)
+                .map(Reference.class::cast).filter(reference -> "index".equals(reference.getName().getLocalName())).findFirst().orElseThrow();
         assertSame(field, fieldReference.getRefersTo(), "Loop counters must not leak into the enclosing scope");
         assertEogIntegrity(function);
     }
@@ -329,15 +700,15 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
                 """.formatted(assertion);
         var before = testFunction(translate(source));
         var after = testFunction(translate(source, true));
-        var nodes = SubgraphWalker.INSTANCE.flattenAST(after);
-        var retained = nodes.stream().filter(AssertStatement.class::isInstance).map(AssertStatement.class::cast).findFirst().orElseThrow();
+        var nodes = SubgraphWalker.INSTANCE.flattenAST(after, node -> false);
+        var retained = nodes.stream().filter(Assert.class::isInstance).map(Assert.class::cast).findFirst().orElseThrow();
         var body = assertInstanceOf(Block.class, after.getBody());
 
         assertEquals(callsIn(before), callsIn(after));
         for (String name : assertion.contains("detail") ? List.of("checked", "detail") : List.of("checked")) {
-            var reference = SubgraphWalker.INSTANCE.flattenAST(retained).stream().filter(Reference.class::isInstance).map(Reference.class::cast)
-                    .filter(candidate -> name.equals(candidate.getName().getLocalName())).findFirst().orElseThrow();
-            var declaration = assertInstanceOf(VariableDeclaration.class, reference.getRefersTo());
+            var reference = SubgraphWalker.INSTANCE.flattenAST(retained, node -> false).stream().filter(Reference.class::isInstance)
+                    .map(Reference.class::cast).filter(candidate -> name.equals(candidate.getName().getLocalName())).findFirst().orElseThrow();
+            var declaration = assertInstanceOf(Variable.class, reference.getRefersTo());
             assertTrue(nodes.stream().anyMatch(candidate -> candidate == declaration), () -> "Missing assertion dependency: " + name);
             var definition = body.getStatements().stream().filter(DeclarationStatement.class::isInstance).map(DeclarationStatement.class::cast)
                     .filter(statement -> statement.getDeclarations().contains(declaration)).findFirst().orElseThrow();
@@ -354,7 +725,7 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
         var before = testFunction(translate(source, false, removeAssertion));
         var after = testFunction(translate(source, true, removeAssertion));
 
-        assertFalse(SubgraphWalker.INSTANCE.flattenAST(after).stream().anyMatch(AssertStatement.class::isInstance));
+        assertFalse(SubgraphWalker.INSTANCE.flattenAST(after, node -> false).stream().anyMatch(Assert.class::isInstance));
         assertEquals(callsIn(before), callsIn(after));
         assertEogIntegrity(after);
     }
@@ -371,19 +742,16 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
         return adapter.translate(Set.of(file));
     }
 
-    private static FunctionDeclaration testFunction(TranslationResult graph) {
-        return SubgraphWalker.INSTANCE.flattenAST(graph).stream().filter(FunctionDeclaration.class::isInstance).map(FunctionDeclaration.class::cast)
+    private static Function testFunction(TranslationResult graph) {
+        return SubgraphWalker.INSTANCE.flattenAST(graph, node -> false).stream().filter(Function.class::isInstance).map(Function.class::cast)
                 .filter(function -> "test".equals(function.getName().getLocalName())).findFirst().orElseThrow();
     }
 
-    private static List<String> callsIn(FunctionDeclaration function) {
-        return SubgraphWalker.INSTANCE.flattenAST(function).stream().filter(CallExpression.class::isInstance).map(Node::getCode).toList();
+    private static List<String> callsIn(Function function) {
+        return SubgraphWalker.INSTANCE.flattenAST(function, node -> false).stream().filter(Call.class::isInstance).map(Node::getCode).toList();
     }
 
-    private static void assertEogIntegrity(FunctionDeclaration function) {
-        List<Node> nodes = SubgraphWalker.INSTANCE.flattenAST(function);
-        Set<Node> astNodes = Collections.newSetFromMap(new IdentityHashMap<>());
-        astNodes.addAll(nodes);
+    private static Set<Node> reachableFromEntry(Function function) {
         Set<Node> reachable = Collections.newSetFromMap(new IdentityHashMap<>());
         var pending = new ArrayDeque<Node>();
         pending.add(function);
@@ -393,6 +761,14 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
                 pending.addAll(node.getNextEOG());
             }
         }
+        return reachable;
+    }
+
+    private static void assertEogIntegrity(Function function) {
+        List<AstNode> nodes = SubgraphWalker.INSTANCE.flattenAST(function, node -> false);
+        Set<Node> astNodes = Collections.newSetFromMap(new IdentityHashMap<>());
+        astNodes.addAll(nodes);
+        Set<Node> reachable = reachableFromEntry(function);
 
         for (Node node : nodes) {
             for (var edge : node.getNextEOGEdges()) {
@@ -405,7 +781,7 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
                 assertTrue(astNodes.contains(edge.getStart()));
                 assertTrue(edge.getStart().getNextEOGEdges().stream().anyMatch(outgoing -> outgoing == edge));
             }
-            if (node instanceof CallExpression || node instanceof ReturnStatement) {
+            if (node instanceof Call || node instanceof Return) {
                 assertTrue(reachable.contains(node), () -> "Unreachable from the function's EOG entry: " + node.getCode());
             }
         }
@@ -413,8 +789,8 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
 
     private BinaryOperator assertBranches(String source, String operator, GraphTransformation transformation) throws Exception {
         var graph = translate(source, transformation);
-        var expression = SubgraphWalker.INSTANCE.flattenAST(graph).stream().filter(BinaryOperator.class::isInstance).map(BinaryOperator.class::cast)
-                .filter(binary -> operator.equals(binary.getOperatorCode())).findFirst().orElseThrow();
+        var expression = SubgraphWalker.INSTANCE.flattenAST(graph, node -> false).stream().filter(BinaryOperator.class::isInstance)
+                .map(BinaryOperator.class::cast).filter(binary -> operator.equals(binary.getOperatorCode())).findFirst().orElseThrow();
         var edges = expression.getLhs().getNextEOGEdges();
         var rightEntry = TransformationUtil.getEntry(expression.getRhs());
 
@@ -422,8 +798,7 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
         assertSame(expression, expression.getRhs().getNextEOGEdges().getFirst().getEnd());
         assertEquals(2, edges.size());
         for (boolean branch : new boolean[] {false, true}) {
-            var edge = edges.stream().filter(candidate -> Boolean.valueOf(branch).equals(candidate.getProperty(Properties.BRANCH))).findFirst()
-                    .orElseThrow();
+            var edge = edges.stream().filter(candidate -> Boolean.valueOf(branch).equals(candidate.getBranch())).findFirst().orElseThrow();
             boolean evaluatesRight = branch == operator.equals("&&");
             assertSame(evaluatesRight ? rightEntry : expression, edge.getEnd());
             assertSame(expression.getLhs(), edge.getStart());
@@ -432,14 +807,13 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
         return expression;
     }
 
-    private void instantiate(GraphTransformation transformation) {
+    private void instantiate(GraphTransformation transformation, TranslationContext ctx) {
         GraphPattern sourcePattern = transformation.sourcePattern();
         List<Match> maybeMatch = detector.getMatches(sourcePattern);
 
         assertFalse(maybeMatch.isEmpty());
         Match match = maybeMatch.getFirst();
 
-        TranslationContext ctx = match.get(sourcePattern.getRepresentingNode()).getCtx();
         try (var mutationContext = new GraphMutationContext()) {
             transformation.apply(match, ctx, mutationContext);
         }

@@ -30,7 +30,6 @@ import de.fraunhofer.aisec.cpg.TranslationResult;
 import de.fraunhofer.aisec.cpg.frontends.java.JavaLanguage;
 import de.fraunhofer.aisec.cpg.passes.DynamicInvokeResolver;
 import de.fraunhofer.aisec.cpg.passes.EvaluationOrderGraphPass;
-import de.fraunhofer.aisec.cpg.passes.FilenameMapper;
 import de.fraunhofer.aisec.cpg.passes.ImportResolver;
 import de.fraunhofer.aisec.cpg.passes.Pass;
 import de.fraunhofer.aisec.cpg.passes.SymbolResolver;
@@ -199,7 +198,7 @@ public class CpgAdapter {
             }
             TranslationConfiguration.Builder configBuilder = new TranslationConfiguration.Builder().inferenceConfiguration(inferenceConfiguration)
                     .sourceLocations(sources.originalPaths.keySet().stream().map(Path::toFile).toArray(File[]::new))
-                    .registerLanguage(new JavaLanguage())
+                    .registerLanguage(JvmClassMappingKt.getKotlinClass(JavaLanguage.class))
                     .configurePass(getKClass(TokenizationPass.class), new TokenizationPass.Configuration(sources::originalPath, mutationContext));
 
             configBuilder.configurePass(getKClass(PrepareTransformationPass.class), snapshot.forPhase(ExecutionPhase.OBLIGATORY, mutationContext));
@@ -209,7 +208,7 @@ public class CpgAdapter {
 
             Collection<Class<? extends Pass<?>>> passClasses = new ArrayList<>(List.of(TypeResolver.class, TypeHierarchyResolver.class,
                     ImportResolver.class, SymbolResolver.class, PrepareTransformationPass.class, FixAstPass.class, DynamicInvokeResolver.class,
-                    FilenameMapper.class, AstTransformationPass.class, EvaluationOrderGraphPass.class,  // creates
+                    AstTransformationPass.class, EvaluationOrderGraphPass.class,  // creates
                     // EOG
                     DfgSortPass.class, CpgTransformationPass.class, TokenizationPass.class));
 
@@ -220,7 +219,7 @@ public class CpgAdapter {
                 configBuilder.registerPass(getKClass(passClass));
             }
 
-            analysis = TranslationManager.builder().config(configBuilder.build()).build().analyze();
+            analysis = TranslationManager.builder().config(configBuilder.build()).build().analyze(null, null);
         } catch (ConfigurationException | IOException | RuntimeException | Error failure) {
             try {
                 closeTranslation(sources, mutationContext);

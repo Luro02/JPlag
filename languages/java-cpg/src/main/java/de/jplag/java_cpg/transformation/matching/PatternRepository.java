@@ -40,18 +40,17 @@ import static de.jplag.java_cpg.transformation.matching.pattern.PatternUtil.nEle
 import static de.jplag.java_cpg.transformation.matching.pattern.PatternUtil.notEmpty;
 import static de.jplag.java_cpg.transformation.matching.pattern.PatternUtil.nthElement;
 
-import de.fraunhofer.aisec.cpg.graph.declarations.FieldDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.MethodDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.ParameterDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.RecordDeclaration;
-import de.fraunhofer.aisec.cpg.graph.statements.IfStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.ReturnStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.Statement;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.AssignExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Block;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Expression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Reference;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.UnaryOperator;
+import de.fraunhofer.aisec.cpg.graph.declarations.Field;
+import de.fraunhofer.aisec.cpg.graph.declarations.Method;
+import de.fraunhofer.aisec.cpg.graph.declarations.Parameter;
+import de.fraunhofer.aisec.cpg.graph.declarations.Record;
+import de.fraunhofer.aisec.cpg.graph.expressions.Assign;
+import de.fraunhofer.aisec.cpg.graph.expressions.Block;
+import de.fraunhofer.aisec.cpg.graph.expressions.Expression;
+import de.fraunhofer.aisec.cpg.graph.expressions.IfElse;
+import de.fraunhofer.aisec.cpg.graph.expressions.Reference;
+import de.fraunhofer.aisec.cpg.graph.expressions.Return;
+import de.fraunhofer.aisec.cpg.graph.expressions.UnaryOperator;
 import de.fraunhofer.aisec.cpg.graph.types.FunctionType;
 import de.fraunhofer.aisec.cpg.graph.types.IncompleteType;
 import de.fraunhofer.aisec.cpg.graph.types.ObjectType;
@@ -68,7 +67,7 @@ public final class PatternRepository {
         /* should not be instantiated */}
 
     /**
-     * Creates a {@link GraphPatternBuilder} for an {@link IfStatement} with an else statement.
+     * Creates a {@link GraphPatternBuilder} for an {@link IfElse} with an else statement.
      * @return the graph pattern builder
      */
     public static GraphPatternBuilder ifElseWithNegatedCondition() {
@@ -76,12 +75,12 @@ public final class PatternRepository {
         return new GraphPatternBuilder() {
             @Override
             public GraphPattern build() {
-                return create(IfStatement.class, IF_STATEMENT,
+                return create(IfElse.class, IF_STATEMENT,
                         related(IF_STATEMENT__CONDITION, UnaryOperator.class, CONDITION,
                                 property(PatternUtil.attributeEquals(UNARY_OPERATOR__OPERATOR_CODE, "!")),
                                 related(UNARY_OPERATOR__INPUT, Expression.class, INNER_CONDITION)),
-                        related(IF_STATEMENT__THEN_STATEMENT, Statement.class, THEN_STATEMENT),
-                        related(IF_STATEMENT__ELSE_STATEMENT, Statement.class, ELSE_STATEMENT));
+                        related(IF_STATEMENT__THEN_STATEMENT, Expression.class, THEN_STATEMENT),
+                        related(IF_STATEMENT__ELSE_STATEMENT, Expression.class, ELSE_STATEMENT));
             }
         };
     }
@@ -95,12 +94,11 @@ public final class PatternRepository {
 
             @Override
             public GraphPattern build() {
-                return create(MethodDeclaration.class, METHOD_DECLARATION,
-                        related(METHOD_DECLARATION__RECORD_DECLARATION, RecordDeclaration.class, CLASS_DECLARATION, //
-                                related1ToN(RECORD_DECLARATION__FIELDS, FieldDeclaration.class, FIELD_DECLARATION,  //
-                                        related(VALUE_DECLARATION__TYPE, ObjectType.class, FIELD_TYPE) //
+                return create(Method.class, METHOD_DECLARATION, related(METHOD_DECLARATION__RECORD_DECLARATION, Record.class, CLASS_DECLARATION, //
+                        related1ToN(RECORD_DECLARATION__FIELDS, Field.class, FIELD_DECLARATION,  //
+                                related(VALUE_DECLARATION__TYPE, ObjectType.class, FIELD_TYPE) //
                 ), //
-                                relatedExisting1ToN(RECORD_DECLARATION__METHODS, MethodDeclaration.class, METHOD_DECLARATION)//
+                        relatedExisting1ToN(RECORD_DECLARATION__METHODS, Method.class, METHOD_DECLARATION)//
                 ),//
                         related(VALUE_DECLARATION__TYPE, FunctionType.class, METHOD_TYPE, //
                                 property(nElements(FUNCTION_TYPE__PARAMETERS, 1)), //
@@ -111,17 +109,17 @@ public final class PatternRepository {
                 ) //
                 ), //
                         property(notEmpty(METHOD_DECLARATION__PARAMETERS)), //
-                        related(nthElement(METHOD_DECLARATION__PARAMETERS, 0), ParameterDeclaration.class, PARAMETER_DECLARATION), //
-                        property(MethodDeclaration::hasBody), //
+                        related(nthElement(METHOD_DECLARATION__PARAMETERS, 0), Parameter.class, PARAMETER_DECLARATION), //
+                        property(Method::hasBody), //
                         related(METHOD_DECLARATION__BODY, Block.class, METHOD_BODY, //
                                 property(nElements(BLOCK__STATEMENTS, 2)), //
-                                related(nthElement(BLOCK__STATEMENTS, 0), AssignExpression.class, ASSIGN_EXPRESSION, //
+                                related(nthElement(BLOCK__STATEMENTS, 0), Assign.class, ASSIGN_EXPRESSION, //
                                         related(ASSIGN_EXPRESSION__LHS, Reference.class, FIELD_REFERENCE), //
                                         related(ASSIGN_EXPRESSION__RHS, Reference.class, PARAMETER_REFERENCE, //
-                                                relatedExisting(REFERENCE__REFERS_TO, ParameterDeclaration.class, PARAMETER_DECLARATION) //
+                                                relatedExisting(REFERENCE__REFERS_TO, Parameter.class, PARAMETER_DECLARATION) //
                 ) //
                 ), //
-                                related(nthElement(BLOCK__STATEMENTS, 1), ReturnStatement.class, RETURN_STATEMENT,
+                                related(nthElement(BLOCK__STATEMENTS, 1), Return.class, RETURN_STATEMENT,
                                         property(nElements(RETURN_STATEMENT__RETURN_VALUES, 0)) //
                 ) //
                 ) //

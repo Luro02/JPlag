@@ -2,12 +2,15 @@ package de.jplag.java_cpg.transformation.operations;
 
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.BLOCK__STATEMENTS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -21,14 +24,16 @@ import de.fraunhofer.aisec.cpg.ScopeManager;
 import de.fraunhofer.aisec.cpg.TranslationContext;
 import de.fraunhofer.aisec.cpg.graph.Name;
 import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.edge.Properties;
-import de.fraunhofer.aisec.cpg.graph.edge.PropertyEdge;
-import de.fraunhofer.aisec.cpg.graph.scopes.Scope;
-import de.fraunhofer.aisec.cpg.graph.statements.IfStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.ReturnStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.Statement;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Block;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Reference;
+import de.fraunhofer.aisec.cpg.graph.edges.flows.EvaluationOrder;
+import de.fraunhofer.aisec.cpg.graph.expressions.BinaryOperator;
+import de.fraunhofer.aisec.cpg.graph.expressions.Block;
+import de.fraunhofer.aisec.cpg.graph.expressions.Expression;
+import de.fraunhofer.aisec.cpg.graph.expressions.IfElse;
+import de.fraunhofer.aisec.cpg.graph.expressions.Reference;
+import de.fraunhofer.aisec.cpg.graph.expressions.Return;
+import de.fraunhofer.aisec.cpg.graph.scopes.GlobalScope;
+import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation;
+import de.fraunhofer.aisec.cpg.sarif.Region;
 import de.jplag.java_cpg.transformation.TransformationException;
 import de.jplag.java_cpg.transformation.matching.edges.CpgNthEdge;
 
@@ -70,8 +75,7 @@ class TransformationUtilTest {
         var replacement = node("replacement");
         var previous = node("previous");
         var unrelated = node("unrelated");
-        var taken = connect(first, original, true);
-        taken.addProperty(Properties.UNREACHABLE, true);
+        var taken = connect(first, original, true, true);
         connect(second, original, false);
         connect(previous, replacement);
         var unchanged = connect(first, unrelated);
@@ -82,7 +86,7 @@ class TransformationUtilTest {
 
         assertSame(taken, assertEdge(first, replacement, true));
         assertEdge(second, replacement, false);
-        assertEquals(Boolean.TRUE, taken.getProperty(Properties.UNREACHABLE));
+        assertEquals(Boolean.TRUE, taken.getUnreachable());
         assertEquals(2, replacement.getPrevEOGEdges().size());
         assertSame(unchanged, assertEdge(first, unrelated, null));
         assertTrue(original.getPrevEOGEdges().isEmpty());
@@ -96,8 +100,7 @@ class TransformationUtilTest {
         var replacement = node("replacement");
         var original = new Block();
         original.setStatements(List.of(replacement));
-        var taken = connect(first, replacement, true);
-        taken.addProperty(Properties.UNREACHABLE, true);
+        var taken = connect(first, replacement, true, true);
         var skipped = connect(second, replacement, false);
 
         assertSame(replacement, TransformationUtil.getEntry(original));
@@ -110,7 +113,7 @@ class TransformationUtilTest {
         assertSame(skipped, assertEdge(second, replacement, false));
         assertEquals(1, first.getNextEOGEdges().size());
         assertEquals(1, second.getNextEOGEdges().size());
-        assertEquals(Boolean.TRUE, taken.getProperty(Properties.UNREACHABLE));
+        assertEquals(Boolean.TRUE, taken.getUnreachable());
     }
 
     @Test
@@ -124,7 +127,7 @@ class TransformationUtilTest {
         var historical = connect(before, moved, false);
         connect(moved, after);
         connect(destinationPredecessor, destination, true);
-        PropertyEdge<Node> current;
+        EvaluationOrder current;
 
         try (var context = new GraphMutationContext()) {
             TransformationUtil.insertBefore(moved, destination, context);
@@ -267,13 +270,13 @@ class TransformationUtilTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"true, false, true", "false, true, true", "true, true, true", "false, false, false", ", true, true", "true, , true", ", , "})
+    @CsvSource({"true, false, true", "false, true, true", "true, true, true", "false, false, false", ", true, true", "true, , true", ", , false"})
     void removalComposesReachability(Boolean incoming, Boolean outgoing, Boolean expected) {
         var before = node("before");
         var removed = node("removed");
         var after = node("after");
-        connect(before, removed).addProperty(Properties.UNREACHABLE, incoming);
-        connect(removed, after).addProperty(Properties.UNREACHABLE, outgoing);
+        connect(before, removed, null, Boolean.TRUE.equals(incoming));
+        connect(removed, after, null, Boolean.TRUE.equals(outgoing));
 
         try (var context = new GraphMutationContext()) {
             TransformationUtil.removeFromEog(removed, context);
@@ -281,7 +284,7 @@ class TransformationUtilTest {
 
         assertEquals(1, before.getNextEOGEdges().size());
         var edge = assertEdge(before, after, null);
-        assertEquals(expected, edge.getProperty(Properties.UNREACHABLE));
+        assertEquals(expected, edge.getUnreachable());
     }
 
     @ParameterizedTest
@@ -298,7 +301,7 @@ class TransformationUtilTest {
         var block = new Block();
         block.setStatements(List.of(first, second));
         var translationContext = translationContext(block);
-        var operation = new InsertOperation<Block, Statement>(null, new CpgNthEdge<>(BLOCK__STATEMENTS, index), null, true);
+        var operation = new InsertOperation<Block, Expression>(null, new CpgNthEdge<>(BLOCK__STATEMENTS, index), null, true);
 
         try (var context = new GraphMutationContext()) {
             operation.apply(translationContext, block, inserted, index, context);
@@ -328,7 +331,7 @@ class TransformationUtilTest {
         var block = new Block();
         block.setStatements(List.of(before));
         var translationContext = translationContext(block);
-        var operation = new InsertOperation<Block, Statement>(null, new CpgNthEdge<>(BLOCK__STATEMENTS, 1), null, true);
+        var operation = new InsertOperation<Block, Expression>(null, new CpgNthEdge<>(BLOCK__STATEMENTS, 1), null, true);
 
         try (var context = new GraphMutationContext()) {
             assertThrows(TransformationException.class, () -> operation.apply(translationContext, block, inserted, 1, context));
@@ -449,7 +452,7 @@ class TransformationUtilTest {
     void insertingAReturnDoesNotCreateFallThrough(boolean append) {
         var before = node("before");
         var after = node("after");
-        var inserted = new ReturnStatement();
+        var inserted = new Return();
         connect(before, after);
 
         try (var context = new GraphMutationContext()) {
@@ -529,8 +532,237 @@ class TransformationUtilTest {
         }
     }
 
-    private static IfStatement branchingNode(String name) {
-        var statement = new IfStatement();
+    @Test
+    void retargetingPreservesParallelEdgesWhenTheInsertionIndexWouldCollide() {
+        var before = node("before");
+        var original = node("original");
+        var target = node("target");
+        connect(before, node("filler"));
+        var retained = connect(before, target);
+        var retargeted = connect(before, original);
+        // After the retargeted edge is detached, the retained index matches the outgoing list size.
+        before.getNextEOGEdges().remove(0);
+
+        TransformationUtil.retargetEogEdge(retargeted, target);
+
+        assertEquals(2, before.getNextEOGEdges().size());
+        assertEquals(2, target.getPrevEOGEdges().size());
+        assertSame(retained, before.getNextEOGEdges().getFirst());
+        assertReciprocalEdge(before, target, retained);
+        assertReciprocalEdge(before, target, retargeted);
+        assertDetached(original);
+
+        TransformationUtil.removeEogEdge(retargeted);
+
+        assertEquals(1, before.getNextEOGEdges().size());
+        assertSame(retained, assertEdge(before, target, null));
+        assertEquals(1, target.getPrevEOGEdges().size());
+    }
+
+    @Test
+    void replacingAMovedEntryKeepsRepeatedCutsReciprocalUntilClose() {
+        var before = node("before");
+        var moved = node("moved");
+        var after = node("after");
+        var destinationPredecessor = node("destinationPredecessor");
+        var destination = node("destination");
+        var replacement = node("replacement");
+        connect(before, moved);
+        connect(moved, after);
+        connect(destinationPredecessor, destination);
+        var context = new GraphMutationContext();
+        var dummy = context.getDummyNeighbor();
+        EvaluationOrder current;
+
+        try (context) {
+            TransformationUtil.disconnectPredecessors(moved, TransformationUtil.getEntry(moved), context);
+            var firstCut = assertEdge(before, dummy, null);
+            var detachedEntry = assertEdge(dummy, moved, null);
+            assertReciprocalEdge(dummy, moved, detachedEntry);
+
+            connect(before, moved);
+            TransformationUtil.insertBefore(moved, destination, context);
+            var secondCut = before.getNextEOGEdges().stream().filter(edge -> edge != firstCut).findFirst().orElseThrow();
+            var detachedExit = assertEdge(dummy, after, null);
+            current = assertEdge(destinationPredecessor, moved, null);
+
+            TransformationUtil.transferEogPredecessor(moved, replacement, context);
+
+            assertEquals(2, before.getNextEOGEdges().size());
+            assertEquals(2, dummy.getPrevEOGEdges().size());
+            assertReciprocalEdge(before, dummy, firstCut);
+            assertReciprocalEdge(before, dummy, secondCut);
+            assertEquals(1, dummy.getNextEOGEdges().size());
+            assertEquals(1, after.getPrevEOGEdges().size());
+            assertReciprocalEdge(dummy, after, detachedExit);
+            assertEquals(1, destinationPredecessor.getNextEOGEdges().size());
+            assertReciprocalEdge(destinationPredecessor, replacement, current);
+            assertTrue(moved.getPrevEOGEdges().isEmpty());
+        }
+
+        assertDetached(before, dummy, after);
+        assertSame(current, assertEdge(destinationPredecessor, replacement, null));
+        assertEquals(1, replacement.getPrevEOGEdges().size());
+    }
+
+    @Test
+    void detachingAnEdgeKeepsItsPositionAtBothRealEndpoints() {
+        var predecessor = node("predecessor");
+        var target = node("target");
+        var firstBranch = connect(predecessor, node("firstBranch"));
+        var internalPredecessor = node("internalPredecessor");
+        var firstJoin = connect(internalPredecessor, target, true);
+        var secondJoin = connect(internalPredecessor, target, false);
+        var detached = connect(predecessor, target, true, true);
+        var lastBranch = connect(predecessor, node("lastBranch"));
+        var lastJoin = connect(internalPredecessor, target);
+        var block = new Block();
+        block.setStatements(List.of(internalPredecessor, target));
+
+        try (var context = new GraphMutationContext()) {
+            TransformationUtil.disconnectPredecessors(block, target, context);
+
+            var dummy = context.getDummyNeighbor();
+            var incoming = assertEdge(dummy, target, true);
+            assertSame(firstBranch, predecessor.getNextEOGEdges().get(0));
+            assertSame(detached, predecessor.getNextEOGEdges().get(1));
+            assertSame(lastBranch, predecessor.getNextEOGEdges().get(2));
+            assertSame(firstJoin, target.getPrevEOGEdges().get(0));
+            assertSame(secondJoin, target.getPrevEOGEdges().get(1));
+            assertSame(incoming, target.getPrevEOGEdges().get(2));
+            assertSame(lastJoin, target.getPrevEOGEdges().get(3));
+            assertTrue(incoming.getUnreachable());
+            assertReciprocalEdge(predecessor, dummy, detached);
+            assertReciprocalEdge(dummy, target, incoming);
+        }
+    }
+
+    @Test
+    void reconnectingOneDetachedExitLeavesItsParallelCutAvailable() {
+        var oldExit = node("oldExit");
+        var newExit = node("newExit");
+        var successor = node("successor");
+        var first = connect(oldExit, successor, true, true);
+        var second = connect(oldExit, successor, true, true);
+        EvaluationOrder adopted;
+
+        try (var context = new GraphMutationContext()) {
+            TransformationUtil.disconnectPredecessors(successor, successor, context);
+            var dummy = context.getDummyNeighbor();
+            var retained = context.getDetachedIncomingHalf(first);
+            adopted = context.getDetachedIncomingHalf(second);
+
+            TransformationUtil.retargetEogStart(adopted, newExit);
+
+            assertEquals(2, successor.getPrevEOGEdges().size());
+            assertSame(retained, successor.getPrevEOGEdges().getFirst());
+            assertSame(adopted, successor.getPrevEOGEdges().getLast());
+            assertReciprocalEdge(dummy, successor, retained);
+            assertReciprocalEdge(newExit, successor, adopted);
+            assertTrue(adopted.getUnreachable());
+            assertEquals(Boolean.TRUE, adopted.getBranch());
+        }
+
+        assertDetached(oldExit);
+        assertSame(adopted, successor.getPrevEOGEdges().getFirst());
+        assertEquals(1, successor.getPrevEOGEdges().size());
+        assertReciprocalEdge(newExit, successor, adopted);
+    }
+
+    @Test
+    void astSuccessorRequiresAnEdgeFromTheActualExit() {
+        var location = new PhysicalLocation(URI.create("file:///Example.java"), new Region(1, 1, 1, 2));
+        var exit = node("value");
+        var otherExit = node("value");
+        exit.setLocation(location);
+        otherExit.setLocation(location);
+        assertEquals(exit, otherExit);
+        assertNotSame(exit, otherExit);
+
+        var destination = node("destination");
+        connect(exit, node("different continuation"));
+        connect(otherExit, destination);
+
+        assertFalse(TransformationUtil.isAstSuccessor(exit, destination));
+    }
+
+    @Test
+    void astSuccessorRecognizesAnExternalExitEqualToAnInternalNode() {
+        var location = new PhysicalLocation(URI.create("file:///Example.java"), new Region(1, 1, 1, 2));
+        var externalExit = node("value");
+        var internalNode = node("value");
+        externalExit.setLocation(location);
+        internalNode.setLocation(location);
+        assertEquals(externalExit, internalNode);
+        assertNotSame(externalExit, internalNode);
+
+        var destination = new Block();
+        destination.setStatements(List.of(internalNode));
+        var incoming = connect(externalExit, destination);
+
+        assertSame(incoming, TransformationUtil.getEntryEdges(destination, destination).getFirst());
+        assertTrue(TransformationUtil.isAstSuccessor(externalExit, destination));
+    }
+
+    @Test
+    void exitEdgesRecognizeAnExternalTargetEqualToAnInternalNode() {
+        var location = new PhysicalLocation(URI.create("file:///Example.java"), new Region(1, 1, 1, 2));
+        var internalTarget = node("target");
+        var externalTarget = node("target");
+        internalTarget.setLocation(location);
+        externalTarget.setLocation(location);
+        assertEquals(internalTarget, externalTarget);
+        assertNotSame(internalTarget, externalTarget);
+
+        var exit = node("exit");
+        var subtree = new Block();
+        subtree.setStatements(List.of(exit, internalTarget));
+        connect(exit, internalTarget, true);
+        var outgoing = connect(exit, externalTarget, false);
+
+        var exits = TransformationUtil.getExitEdges(subtree, List.of(exit));
+        assertEquals(1, exits.size());
+        assertSame(outgoing, exits.getFirst());
+    }
+
+    @Test
+    void bordersRecognizeExternalNeighborsEqualToInternalNodes() {
+        var location = new PhysicalLocation(URI.create("file:///Example.java"), new Region(1, 1, 1, 2));
+        var entry = node("entry");
+        var exit = node("exit");
+        var predecessor = node("exit");
+        var successor = node("entry");
+        for (var candidate : List.of(entry, exit, predecessor, successor)) {
+            candidate.setLocation(location);
+        }
+        assertEquals(exit, predecessor);
+        assertNotSame(exit, predecessor);
+        assertEquals(entry, successor);
+        assertNotSame(entry, successor);
+
+        var subtree = new BinaryOperator();
+        subtree.setLhs(entry);
+        subtree.setRhs(exit);
+        connect(predecessor, entry);
+        connect(entry, exit);
+        connect(exit, successor);
+
+        var borders = TransformationUtil.getEogBorders(subtree);
+        assertEquals(1, borders.getEntries().size());
+        assertSame(entry, borders.getEntries().getFirst());
+        assertEquals(1, borders.getExits().size());
+        assertSame(exit, borders.getExits().getFirst());
+    }
+
+    private static void assertReciprocalEdge(Node start, Node end, EvaluationOrder edge) {
+        assertSame(start, edge.getStart());
+        assertSame(end, edge.getEnd());
+        assertEquals(1L, start.getNextEOGEdges().stream().filter(outgoing -> outgoing == edge).count());
+        assertEquals(1L, end.getPrevEOGEdges().stream().filter(incoming -> incoming == edge).count());
+    }
+
+    private static IfElse branchingNode(String name) {
+        var statement = new IfElse();
         var condition = node(name + "Condition");
         var first = node(name + "First");
         var second = node(name + "Second");
@@ -545,7 +777,7 @@ class TransformationUtilTest {
     private static TranslationContext translationContext(Block block) {
         var context = mock(TranslationContext.class);
         var scopeManager = mock(ScopeManager.class);
-        var scope = mock(Scope.class);
+        var scope = new GlobalScope();
         when(context.getScopeManager()).thenReturn(scopeManager);
         when(scopeManager.lookupScope(block)).thenReturn(scope);
         return context;
@@ -557,16 +789,17 @@ class TransformationUtilTest {
         return reference;
     }
 
-    private static PropertyEdge<Node> connect(Node start, Node end) {
-        var edge = new PropertyEdge<>(start, end);
-        start.addNextEOG(edge);
-        end.addPrevEOG(edge);
-        return edge;
+    private static EvaluationOrder connect(Node start, Node end) {
+        return connect(start, end, null);
     }
 
-    private static PropertyEdge<Node> connect(Node start, Node end, boolean branch) {
-        var edge = connect(start, end);
-        edge.addProperty(Properties.BRANCH, branch);
+    private static EvaluationOrder connect(Node start, Node end, Boolean branch) {
+        return connect(start, end, branch, false);
+    }
+
+    private static EvaluationOrder connect(Node start, Node end, Boolean branch, boolean unreachable) {
+        var edge = new EvaluationOrder(start, end, unreachable, branch);
+        start.getNextEOGEdges().add(edge);
         return edge;
     }
 
@@ -577,10 +810,9 @@ class TransformationUtilTest {
         }
     }
 
-    private static PropertyEdge<Node> assertEdge(Node start, Node end, Boolean branch) {
+    private static EvaluationOrder assertEdge(Node start, Node end, Boolean branch) {
         String description = start.getName() + " -> " + end.getName() + " (branch=" + branch + ")";
-        var edges = start.getNextEOGEdges().stream()
-                .filter(edge -> edge.getEnd() == end && Objects.equals(branch, edge.getProperty(Properties.BRANCH))).toList();
+        var edges = start.getNextEOGEdges().stream().filter(edge -> edge.getEnd() == end && Objects.equals(branch, edge.getBranch())).toList();
         assertEquals(1, edges.size(), "Expected exactly one EOG edge: " + description);
         var edge = edges.getFirst();
         assertSame(start, edge.getStart(), "Incorrect EOG edge source: " + description);

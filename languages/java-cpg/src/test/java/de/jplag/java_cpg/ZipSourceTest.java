@@ -29,7 +29,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import de.fraunhofer.aisec.cpg.TranslationContext;
-import de.fraunhofer.aisec.cpg.graph.declarations.RecordDeclaration;
+import de.fraunhofer.aisec.cpg.graph.declarations.Record;
 import de.jplag.NormalizationRecorder;
 import de.jplag.SharedTokenType;
 import de.jplag.Token;
@@ -121,8 +121,8 @@ class ZipSourceTest {
     private static GraphTransformation blockingTransformation(CompletableFuture<Path> stagedPath, CompletableFuture<Void> releaseWorker) {
         var pattern = new GraphPatternBuilder() {
             @Override
-            public SimpleGraphPattern<RecordDeclaration> build() {
-                return create(RecordDeclaration.class, StructuralRole.RECORD_DECLARATION);
+            public SimpleGraphPattern<Record> build() {
+                return create(Record.class, StructuralRole.RECORD_DECLARATION);
             }
         }.build();
         return new GraphTransformation() {

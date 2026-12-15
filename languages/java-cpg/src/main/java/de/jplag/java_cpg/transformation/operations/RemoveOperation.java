@@ -1,15 +1,14 @@
 package de.jplag.java_cpg.transformation.operations;
 
-import java.util.List;
 import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import de.fraunhofer.aisec.cpg.TranslationContext;
+import de.fraunhofer.aisec.cpg.graph.AstNode;
 import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.edge.Properties;
-import de.fraunhofer.aisec.cpg.graph.edge.PropertyEdge;
+import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker;
 import de.jplag.java_cpg.transformation.Casting;
 import de.jplag.java_cpg.transformation.TransformationException;
 import de.jplag.java_cpg.transformation.matching.edges.AnyOfNEdge;
@@ -66,39 +65,40 @@ public final class RemoveOperation<T extends Node, R extends Node> extends Graph
      * @param edge the edge
      * @param disconnectEog if true, the target node will be disconnected from the EOG graph
      * @param mutationContext graph mutation state owned by this translation
+     * @throws TransformationException if the slot no longer contains the supplied child
      */
     public static <T extends Node, R extends Node> void apply(T target, R child, CpgEdge<T, R> edge, boolean disconnectEog,
             GraphMutationContext mutationContext) {
+        if (edge.getRelated(target) != child) {
+            throw new TransformationException("Cannot remove a child that is no longer in the matched slot");
+        }
+        if (child == null) {
+            return;
+        }
 
-        if (!(edge instanceof CpgNthEdge<T, R> nthEdge)) {
+        if (edge instanceof CpgNthEdge<T, R> nthEdge) {
+            logger.debug("Remove {} (Element no. {} of {})", child, nthEdge.getIndex(), target);
+            nthEdge.getMultiEdge().remove(target, nthEdge.getIndex());
+        } else {
             logger.debug("Remove {}", child);
             edge.setter().accept(target, null);
-        } else if (nthEdge.getMultiEdge().isEdgeValued()) {
-            logger.debug("Remove {}} (Element no. {} of {})", child, nthEdge.getIndex(), target);
-            // set edge indices of successors
-            List<PropertyEdge<R>> siblingEdges = nthEdge.getMultiEdge().getAllEdges(target);
-            int index = nthEdge.getIndex();
-
-            // remove edge
-            siblingEdges.remove(siblingEdges.get(index));
-
-            for (int i = index; i <= siblingEdges.size() - 1; i++) {
-                PropertyEdge<R> sibling = siblingEdges.get(i);
-                sibling.addProperty(Properties.INDEX, i);
-                siblingEdges.set(i, sibling);
-            }
-
-        } else {
-            // nthEdge is node-valued
-            List<R> siblings = nthEdge.getMultiEdge().getAllTargets(target);
-            siblings.remove(child);
+        }
+        if (edge.isAst() && target instanceof AstNode owner) {
+            clearDetachedParent(owner, child);
         }
 
         if (!disconnectEog) {
             return;
         }
 
-        TransformationUtil.removeFromEog(child, mutationContext);
+        TransformationUtil.removeFromEog((AstNode) child, mutationContext);
+    }
+
+    static void clearDetachedParent(AstNode owner, Node child) {
+        // A branch swap can retain the same child in a different slot of the old owner.
+        if (child.getAstParent() == owner && SubgraphWalker.getAstChildren(owner, ignored -> false).stream().noneMatch(node -> node == child)) {
+            child.setAstParent(null);
+        }
     }
 
     @Override

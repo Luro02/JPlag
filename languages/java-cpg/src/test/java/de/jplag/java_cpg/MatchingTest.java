@@ -15,8 +15,8 @@ import org.slf4j.LoggerFactory;
 
 import de.fraunhofer.aisec.cpg.TranslationResult;
 import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.declarations.MethodDeclaration;
-import de.fraunhofer.aisec.cpg.graph.statements.IfStatement;
+import de.fraunhofer.aisec.cpg.graph.declarations.Method;
+import de.fraunhofer.aisec.cpg.graph.expressions.IfElse;
 import de.jplag.ParsingException;
 import de.jplag.java_cpg.transformation.matching.CpgIsomorphismDetector;
 import de.jplag.java_cpg.transformation.matching.PatternRepository;
@@ -31,8 +31,8 @@ class MatchingTest extends AbstractJavaCpgLanguageTest {
     private static final Logger LOGGER = LoggerFactory.getLogger(MatchingTest.class);
 
     private static Stream<Arguments> providePairs() {
-        return Stream.of(Arguments.of("IfElseWithNegatedCondition.java", IfStatement.class, PatternRepository.ifElseWithNegatedCondition().build()),
-                Arguments.of("GetterSetter.java", MethodDeclaration.class, PatternRepository.setterMethod().build()));
+        return Stream.of(Arguments.of("IfElseWithNegatedCondition.java", IfElse.class, PatternRepository.ifElseWithNegatedCondition().build()),
+                Arguments.of("GetterSetter.java", Method.class, PatternRepository.setterMethod().build()));
     }
 
     @ParameterizedTest

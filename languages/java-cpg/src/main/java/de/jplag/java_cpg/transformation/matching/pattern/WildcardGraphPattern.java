@@ -110,7 +110,7 @@ public class WildcardGraphPattern<R extends Node> extends SimpleGraphPattern<Nod
             T from = Casting.castNode(parent);
             if (e instanceof CpgEdge<T, ? super R> singleEdge) {
                 Node target = singleEdge.getRelated(from);
-                if (Objects.isNull(target)) {
+                if (Objects.isNull(target) || !isChildOf(target, from, e)) {
                     // target is not part of the graph or empty
                     matches.clear();
                 } else {
@@ -123,6 +123,9 @@ public class WildcardGraphPattern<R extends Node> extends SimpleGraphPattern<Nod
                 for (int i = 0; i < targets.size(); i++) {
                     var matchesCopy = new ArrayList<>(matches.stream().map(Match::copy).toList());
                     Node target = targets.get(i);
+                    if (!isChildOf(target, from, e)) {
+                        continue;
+                    }
                     CpgEdge<T, ? super R> edge = nthElement(multiEdge, i);
                     childPattern.recursiveMatch(target, matchesCopy);
                     matchesCopy.forEach(match -> match.resolveWildcard(this, from, edge));
@@ -131,6 +134,21 @@ public class WildcardGraphPattern<R extends Node> extends SimpleGraphPattern<Nod
                 matches.clear();
                 matches.addAll(resultMatches);
             }
+        }
+
+        /**
+         * Checks whether the parent still owns the child it refers to through an AST edge. A transformation can move a node to
+         * a new parent while the node it was taken from, such as the declaration of an inlined variable, keeps referring to it.
+         * A match found under that former parent would apply its transformation to the node's old, detached position, so the
+         * parent must be the node's current AST parent. A missing AST parent is accepted.
+         * @param child the node the edge leads to
+         * @param parent the node the edge starts at
+         * @param edge the edge from the parent to the child
+         * @return false if the edge is an AST edge and the child belongs to another parent
+         */
+        private static boolean isChildOf(Node child, Node parent, IEdge<?, ?> edge) {
+            Node astParent = child.getAstParent();
+            return !edge.isAst() || astParent == null || astParent == parent;
         }
 
         @Override

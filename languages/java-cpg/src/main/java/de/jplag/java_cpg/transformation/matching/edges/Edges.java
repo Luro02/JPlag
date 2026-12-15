@@ -1,5 +1,6 @@
 package de.jplag.java_cpg.transformation.matching.edges;
 
+import static de.jplag.java_cpg.transformation.matching.edges.CpgEdge.optionalAstSlot;
 import static de.jplag.java_cpg.transformation.matching.edges.IEdge.EdgeCategory.ANALYTIC;
 import static de.jplag.java_cpg.transformation.matching.edges.IEdge.EdgeCategory.REFERENCE;
 
@@ -7,39 +8,42 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 
+import de.fraunhofer.aisec.cpg.graph.AstNode;
 import de.fraunhofer.aisec.cpg.graph.Component;
 import de.fraunhofer.aisec.cpg.graph.Name;
 import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.declarations.ConstructorDeclaration;
+import de.fraunhofer.aisec.cpg.graph.declarations.Constructor;
 import de.fraunhofer.aisec.cpg.graph.declarations.Declaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.FieldDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.FunctionDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.MethodDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.NamespaceDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.ParameterDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.RecordDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnitDeclaration;
+import de.fraunhofer.aisec.cpg.graph.declarations.Field;
+import de.fraunhofer.aisec.cpg.graph.declarations.Function;
+import de.fraunhofer.aisec.cpg.graph.declarations.Method;
+import de.fraunhofer.aisec.cpg.graph.declarations.Namespace;
+import de.fraunhofer.aisec.cpg.graph.declarations.Parameter;
+import de.fraunhofer.aisec.cpg.graph.declarations.Record;
+import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit;
 import de.fraunhofer.aisec.cpg.graph.declarations.ValueDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.VariableDeclaration;
-import de.fraunhofer.aisec.cpg.graph.statements.DeclarationStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.DoStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.ForEachStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.ForStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.IfStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.ReturnStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.Statement;
-import de.fraunhofer.aisec.cpg.graph.statements.WhileStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.AssignExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.BinaryOperator;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Block;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.CallExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Expression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.MemberExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Reference;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.SubscriptExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.UnaryOperator;
+import de.fraunhofer.aisec.cpg.graph.declarations.Variable;
+import de.fraunhofer.aisec.cpg.graph.expressions.Assign;
+import de.fraunhofer.aisec.cpg.graph.expressions.BinaryOperator;
+import de.fraunhofer.aisec.cpg.graph.expressions.Block;
+import de.fraunhofer.aisec.cpg.graph.expressions.Call;
+import de.fraunhofer.aisec.cpg.graph.expressions.DeclarationStatement;
+import de.fraunhofer.aisec.cpg.graph.expressions.DoWhile;
+import de.fraunhofer.aisec.cpg.graph.expressions.Expression;
+import de.fraunhofer.aisec.cpg.graph.expressions.For;
+import de.fraunhofer.aisec.cpg.graph.expressions.ForEach;
+import de.fraunhofer.aisec.cpg.graph.expressions.IfElse;
+import de.fraunhofer.aisec.cpg.graph.expressions.MemberAccess;
+import de.fraunhofer.aisec.cpg.graph.expressions.Reference;
+import de.fraunhofer.aisec.cpg.graph.expressions.Return;
+import de.fraunhofer.aisec.cpg.graph.expressions.Subscription;
+import de.fraunhofer.aisec.cpg.graph.expressions.Throw;
+import de.fraunhofer.aisec.cpg.graph.expressions.UnaryOperator;
+import de.fraunhofer.aisec.cpg.graph.expressions.While;
+import de.fraunhofer.aisec.cpg.graph.scopes.Scope;
 import de.fraunhofer.aisec.cpg.graph.types.FunctionType;
 import de.fraunhofer.aisec.cpg.graph.types.IncompleteType;
 import de.fraunhofer.aisec.cpg.graph.types.ObjectType;
@@ -65,13 +69,11 @@ public class Edges {
     /**
      * An edge from an assign expression to its lhs.
      */
-    public static final CpgEdge<AssignExpression, Expression> ASSIGN_EXPRESSION__LHS = CpgEdge.listValued(AssignExpression::getLhs,
-            AssignExpression::setLhs);
+    public static final CpgEdge<Assign, Expression> ASSIGN_EXPRESSION__LHS = CpgEdge.listValued(Assign::getLhs, Assign::setLhs);
     /**
      * An edge from an assign expression to its rhs.
      */
-    public static final CpgEdge<AssignExpression, Expression> ASSIGN_EXPRESSION__RHS = CpgEdge.listValued(AssignExpression::getRhs,
-            AssignExpression::setRhs);
+    public static final CpgEdge<Assign, Expression> ASSIGN_EXPRESSION__RHS = CpgEdge.listValued(Assign::getRhs, Assign::setRhs);
     /**
      * An edge from a binary operator to its lhs.
      */
@@ -85,80 +87,72 @@ public class Edges {
      * An edge from a binary operator to its rhs.
      */
     public static final CpgEdge<BinaryOperator, Expression> BINARY_OPERATOR__RHS = new CpgEdge<>(BinaryOperator::getRhs, BinaryOperator::setRhs);
-    /**
-     * An edge from a block to its declarations.
-     */
-    public static final CpgMultiEdge<Block, Declaration> BLOCK__DECLARATIONS = CpgMultiEdge.nodeValued(Block::getDeclarations, REFERENCE);
+
     /**
      * An edge from a block to its statements.
      */
-    public static final CpgMultiEdge<Block, Statement> BLOCK__STATEMENTS = CpgMultiEdge.edgeValued(Block::getStatementEdges);
+    public static final CpgMultiEdge<Block, Expression> BLOCK__STATEMENTS = CpgMultiEdge.astValued(Block::getStatementEdges);
     /**
      * An edge from a call expression to its arguments.
      */
-    public static final CpgMultiEdge<CallExpression, Expression> CALL_EXPRESSION__ARGUMENTS = CpgMultiEdge
-            .edgeValued(CallExpression::getArgumentEdges);
+    public static final CpgMultiEdge<Call, Expression> CALL_EXPRESSION__ARGUMENTS = CpgMultiEdge.astValued(Call::getArgumentEdges);
     /**
      * An edge from a call expression to its callee.
      */
-    public static final CpgEdge<CallExpression, Expression> CALL_EXPRESSION__CALLEE = new CpgEdge<>(CallExpression::getCallee,
-            CallExpression::setCallee);
+    public static final CpgEdge<Call, Expression> CALL_EXPRESSION__CALLEE = new CpgEdge<>(Call::getCallee, Call::setCallee);
     /**
      * An edge from a call expression to its invokes.
      */
-    public static final CpgMultiEdge<CallExpression, FunctionDeclaration> CALL_EXPRESSION__INVOKES = CpgMultiEdge
-            .edgeValued(CallExpression::getInvokeEdges, REFERENCE);
+    public static final CpgMultiEdge<Call, Function> CALL_EXPRESSION__INVOKES = CpgMultiEdge.edgeValued(Call::getInvokeEdges, REFERENCE);
     /**
      * An edge from a component to its translation units.
      */
-    public static final CpgMultiEdge<Component, TranslationUnitDeclaration> COMPONENT__TRANSLATION_UNITS = CpgMultiEdge
-            .nodeValued(Component::getTranslationUnits);
+    public static final CpgMultiEdge<Component, TranslationUnit> COMPONENT__TRANSLATION_UNITS = CpgMultiEdge
+            .astValued(Component::getTranslationUnitEdges);
     /**
      * An edge from a declaration statement to its declarations.
      */
     public static final CpgMultiEdge<DeclarationStatement, Declaration> DECLARATION_STATEMENT__DECLARATIONS = CpgMultiEdge
-            .edgeValued(DeclarationStatement::getDeclarationEdges);
+            .astValued(DeclarationStatement::getDeclarationEdges);
 
     /**
      * An edge from a field declaration to its modifiers.
      */
-    public static final CpgAttributeEdge<FieldDeclaration, List<String>> FIELD_DECLARATION__MODIFIERS = new CpgAttributeEdge<>(
-            FieldDeclaration::getModifiers, FieldDeclaration::setModifiers);
+    public static final CpgAttributeEdge<Field, Set<String>> FIELD_DECLARATION__MODIFIERS = new CpgAttributeEdge<>(Field::getModifiers,
+            Field::setModifiers);
+    /**
+     * The record containing every resolved use of the field, if there is exactly one.
+     */
+    public static final CpgEdge<Field, Record> FIELD_DECLARATION__ONLY_USING_RECORD = new CpgEdge<>(EdgeUtil::getOnlyUsingRecord, null, ANALYTIC);
     /**
      * An edge from a for-each statement to its body.
      */
-    public static final CpgEdge<ForEachStatement, Statement> FOR_EACH_STATEMENT__STATEMENT = new CpgEdge<>(ForEachStatement::getStatement,
-            ForEachStatement::setStatement);
+    public static final CpgEdge<ForEach, Expression> FOR_EACH_STATEMENT__STATEMENT = optionalAstSlot(ForEach::getStatementEdge);
     /**
      * An edge from a for statement to its condition.
      */
-    public static final CpgEdge<ForStatement, Expression> FOR_STATEMENT__CONDITION = new CpgEdge<>(ForStatement::getCondition,
-            ForStatement::setCondition);
+    public static final CpgEdge<For, Expression> FOR_STATEMENT__CONDITION = optionalAstSlot(For::getConditionEdge);
     /**
      * An edge from a for statement to its initializer statement.
      */
-    public static final CpgEdge<ForStatement, Statement> FOR_STATEMENT__INITIALIZER_STATEMENT = new CpgEdge<>(ForStatement::getInitializerStatement,
-            ForStatement::setInitializerStatement);
+    public static final CpgEdge<For, Expression> FOR_STATEMENT__INITIALIZER_STATEMENT = optionalAstSlot(For::getInitializerStatementEdge);
     /**
      * An edge from a for statement to its iteration statement.
      */
-    public static final CpgEdge<ForStatement, Statement> FOR_STATEMENT__ITERATION_STATEMENT = new CpgEdge<>(ForStatement::getIterationStatement,
-            ForStatement::setIterationStatement);
+    public static final CpgEdge<For, Expression> FOR_STATEMENT__ITERATION_STATEMENT = optionalAstSlot(For::getIterationStatementEdge);
     /**
      * An edge from a for statement to its statement.
      */
-    public static final CpgEdge<ForStatement, Statement> FOR_STATEMENT__STATEMENT = new CpgEdge<>(ForStatement::getStatement,
-            ForStatement::setStatement);
+    public static final CpgEdge<For, Expression> FOR_STATEMENT__STATEMENT = optionalAstSlot(For::getStatementEdge);
     /**
      * An edge from a function declaration to its overrides.
      */
-    public static final CpgMultiEdge<FunctionDeclaration, FunctionDeclaration> FUNCTION_DECLARATION__OVERRIDES = CpgMultiEdge
-            .nodeValued(FunctionDeclaration::getOverrides, REFERENCE);
+    public static final CpgMultiEdge<Function, Function> FUNCTION_DECLARATION__OVERRIDES = CpgMultiEdge.nodeValued(Function::getOverrides, REFERENCE);
     /**
      * An edge from a function declaration to its overridden by.
      */
-    public static final CpgMultiEdge<FunctionDeclaration, FunctionDeclaration> FUNCTION_DECLARATION__OVERRIDDEN_BY = CpgMultiEdge
-            .nodeValued(FunctionDeclaration::getOverriddenBy, REFERENCE);
+    public static final CpgMultiEdge<Function, Function> FUNCTION_DECLARATION__OVERRIDDEN_BY = CpgMultiEdge.nodeValued(Function::getOverriddenBy,
+            REFERENCE);
     /**
      * An edge from a function type to its parameters.
      */
@@ -170,52 +164,50 @@ public class Edges {
     /**
      * An edge from an if statement to its condition.
      */
-    public static final CpgEdge<IfStatement, Expression> IF_STATEMENT__CONDITION = new CpgEdge<>(IfStatement::getCondition,
-            IfStatement::setCondition);
+    public static final CpgEdge<IfElse, Expression> IF_STATEMENT__CONDITION = optionalAstSlot(IfElse::getConditionEdge);
     /**
      * An edge from an if statement to its else statement.
      */
-    public static final CpgEdge<IfStatement, Statement> IF_STATEMENT__ELSE_STATEMENT = new CpgEdge<>(IfStatement::getElseStatement,
-            IfStatement::setElseStatement);
+    public static final CpgEdge<IfElse, Expression> IF_STATEMENT__ELSE_STATEMENT = optionalAstSlot(IfElse::getElseStatementEdge);
     /**
      * An edge from an if statement to its then statement.
      */
-    public static final CpgEdge<IfStatement, Statement> IF_STATEMENT__THEN_STATEMENT = new CpgEdge<>(IfStatement::getThenStatement,
-            IfStatement::setThenStatement);
-    /**
-     * An edge from a member expression to its record declaration.
-     */
-    public static final CpgEdge<MemberExpression, RecordDeclaration> MEMBER_EXPRESSION__RECORD_DECLARATION = new CpgEdge<>(EdgeUtil::getRecord, null,
-            ANALYTIC);
+    public static final CpgEdge<IfElse, Expression> IF_STATEMENT__THEN_STATEMENT = optionalAstSlot(IfElse::getThenStatementEdge);
     /**
      * An edge from a member expression to its base.
      */
-    public static final CpgEdge<MemberExpression, Expression> MEMBER_EXPRESSION__BASE = new CpgEdge<>(MemberExpression::getBase,
-            MemberExpression::setBase);
+    public static final CpgEdge<MemberAccess, Expression> MEMBER_EXPRESSION__BASE = new CpgEdge<>(MemberAccess::getBase, MemberAccess::setBase);
     /**
      * An edge from a method declaration to its body.
      */
-    public static final CpgEdge<MethodDeclaration, Statement> METHOD_DECLARATION__BODY = new CpgEdge<>(MethodDeclaration::getBody,
-            MethodDeclaration::setBody);
+    public static final CpgEdge<Method, Expression> METHOD_DECLARATION__BODY = optionalAstSlot(Method::getBodyEdge);
     /**
      * An edge from a method declaration to its parameters.
      */
-    public static final CpgMultiEdge<MethodDeclaration, ParameterDeclaration> METHOD_DECLARATION__PARAMETERS = CpgMultiEdge
-            .nodeValued(MethodDeclaration::getParameters);
+    public static final CpgMultiEdge<Method, Parameter> METHOD_DECLARATION__PARAMETERS = CpgMultiEdge.astValued(Method::getParameterEdges);
     /**
      * An edge from a method declaration to its record declaration.
      */
-    public static final CpgEdge<MethodDeclaration, RecordDeclaration> METHOD_DECLARATION__RECORD_DECLARATION = new CpgEdge<>(
-            MethodDeclaration::getRecordDeclaration, MethodDeclaration::setRecordDeclaration, REFERENCE);
+    public static final CpgEdge<Method, Record> METHOD_DECLARATION__RECORD_DECLARATION = new CpgEdge<>(Method::getRecordDeclaration,
+            Method::setRecordDeclaration, REFERENCE);
     /**
      * An edge from a namespace declaration to its declarations.
      */
-    public static final CpgMultiEdge<NamespaceDeclaration, Declaration> NAMESPACE_DECLARATION__DECLARATIONS = CpgMultiEdge
-            .nodeValued(NamespaceDeclaration::getDeclarations);
+    public static final CpgMultiEdge<Namespace, Declaration> NAMESPACE_DECLARATION__DECLARATIONS = CpgMultiEdge
+            .astValued(Namespace::getDeclarationEdges);
     /**
      * An edge from a node to its location.
      */
     public static final CpgAttributeEdge<Node, PhysicalLocation> NODE__LOCATION = new CpgAttributeEdge<>(Node::getLocation, Node::setLocation);
+    /**
+     * An edge from a node to the nearest record that encloses its scope.
+     */
+    public static final CpgEdge<Node, Record> NODE__ENCLOSING_RECORD = new CpgEdge<>(EdgeUtil::getRecord, null, ANALYTIC);
+    /**
+     * The record qualifying the field and its usages. Setting it updates their names after an AST move.
+     */
+    public static final CpgEdge<Field, Record> FIELD_DECLARATION__QUALIFYING_RECORD = new CpgEdge<>(NODE__ENCLOSING_RECORD::getRelated,
+            EdgeUtil::requalifyField, REFERENCE);
     /**
      * An edge from a node to its name.
      */
@@ -227,33 +219,29 @@ public class Edges {
     /**
      * An edge from a method declaration to its local name.
      */
-    public static final CpgAttributeEdge<MethodDeclaration, String> METHOD_DECLARATION__LOCAL_NAME = new CpgAttributeEdge<>(EdgeUtil::getLocalName,
-            null);
+    public static final CpgAttributeEdge<Method, String> METHOD_DECLARATION__LOCAL_NAME = new CpgAttributeEdge<>(EdgeUtil::getLocalName, null);
 
     /**
      * An edge from an object type to its record declaration.
      */
-    public static final CpgEdge<ObjectType, RecordDeclaration> OBJECT_TYPE__RECORD_DECLARATION = new CpgEdge<>(ObjectType::getRecordDeclaration,
+    public static final CpgEdge<ObjectType, Record> OBJECT_TYPE__RECORD_DECLARATION = new CpgEdge<>(ObjectType::getRecordDeclaration,
             ObjectType::setRecordDeclaration, REFERENCE);
     /**
      * An edge from a record declaration to its fields.
      */
-    public static final CpgMultiEdge<RecordDeclaration, FieldDeclaration> RECORD_DECLARATION__FIELDS = CpgMultiEdge
-            .edgeValued(RecordDeclaration::getFieldEdges);
+    public static final CpgMultiEdge<Record, Field> RECORD_DECLARATION__FIELDS = CpgMultiEdge.astValued(Record::getFieldEdges);
     /**
      * An edge from a record declaration to its methods.
      */
-    public static final CpgMultiEdge<RecordDeclaration, MethodDeclaration> RECORD_DECLARATION__METHODS = CpgMultiEdge
-            .edgeValued(RecordDeclaration::getMethodEdges);
+    public static final CpgMultiEdge<Record, Method> RECORD_DECLARATION__METHODS = CpgMultiEdge.astValued(Record::getMethodEdges);
     /**
      * An edge from a record declaration to its name.
      */
-    public static final CpgAttributeEdge<RecordDeclaration, Name> RECORD_DECLARATION__NAME = new CpgAttributeEdge<>(Node::getName, Node::setName);
+    public static final CpgAttributeEdge<Record, Name> RECORD_DECLARATION__NAME = new CpgAttributeEdge<>(Node::getName, Node::setName);
     /**
      * An edge from a record declaration to its constructors.
      */
-    public static final CpgMultiEdge<RecordDeclaration, ConstructorDeclaration> RECORD_DECLARATION__CONSTRUCTORS = CpgMultiEdge
-            .edgeValued(RecordDeclaration::getConstructorEdges);
+    public static final CpgMultiEdge<Record, Constructor> RECORD_DECLARATION__CONSTRUCTORS = CpgMultiEdge.astValued(Record::getConstructorEdges);
     /**
      * An edge from a reference to its refers to.
      */
@@ -262,31 +250,32 @@ public class Edges {
     /**
      * An edge from a return statement to its return values.
      */
-    public static final CpgMultiEdge<ReturnStatement, Expression> RETURN_STATEMENT__RETURN_VALUES = CpgMultiEdge
-            .nodeValued(ReturnStatement::getReturnValues);
-    /**
-     * An edge from a statement to its locals.
-     */
-    public static final CpgMultiEdge<Statement, VariableDeclaration> STATEMENT__LOCALS = CpgMultiEdge.edgeValued(Statement::getLocalEdges, REFERENCE);
+    public static final CpgMultiEdge<Return, Expression> RETURN_STATEMENT__RETURN_VALUES = CpgMultiEdge.astValued(Return::getReturnValueEdges);
+
     /**
      * An edge from a subscript expression to its subscript expression.
      */
-    public static final CpgEdge<SubscriptExpression, Expression> SUBSCRIPT_EXPRESSION__SUBSCRIPT_EXPRESSION = new CpgEdge<>(
-            SubscriptExpression::getSubscriptExpression, SubscriptExpression::setSubscriptExpression);
+    public static final CpgEdge<Subscription, Expression> SUBSCRIPT_EXPRESSION__SUBSCRIPT_EXPRESSION = new CpgEdge<>(
+            Subscription::getSubscriptExpression, Subscription::setSubscriptExpression);
     /**
      * An edge from a subscript expression to its array expression.
      */
-    public static final CpgEdge<SubscriptExpression, Expression> SUBSCRIPT_EXPRESSION__ARRAY_EXPRESSION = new CpgEdge<>(
-            SubscriptExpression::getArrayExpression, SubscriptExpression::setArrayExpression);
+    public static final CpgEdge<Subscription, Expression> SUBSCRIPT_EXPRESSION__ARRAY_EXPRESSION = new CpgEdge<>(Subscription::getArrayExpression,
+            Subscription::setArrayExpression);
     /**
      * An edge from a translation unit to its declarations.
      */
-    public static final CpgMultiEdge<TranslationUnitDeclaration, Declaration> TRANSLATION_UNIT__DECLARATIONS = CpgMultiEdge
-            .edgeValued(TranslationUnitDeclaration::getDeclarationEdges);
+    public static final CpgMultiEdge<TranslationUnit, Declaration> TRANSLATION_UNIT__DECLARATIONS = CpgMultiEdge
+            .astValued(TranslationUnit::getDeclarationEdges);
     /**
      * An edge from a type to its type name.
      */
     public static final CpgAttributeEdge<IncompleteType, String> TYPE__TYPE_NAME = new CpgAttributeEdge<>(Type::getTypeName, null);
+    /**
+     * An edge from a throw to the expression that is thrown. CPG 8.3.0 represented a throw as a unary operator, so this is
+     * the counterpart of {@link #UNARY_OPERATOR__INPUT} for the CPG 11 node.
+     */
+    public static final CpgEdge<Throw, Expression> THROW__EXCEPTION = optionalAstSlot(Throw::getExceptionEdge);
     /**
      * An edge from a unary operator to its input.
      */
@@ -308,69 +297,73 @@ public class Edges {
     /**
      * An edge from a variable declaration to its initializer.
      */
-    public static final CpgEdge<VariableDeclaration, Expression> VARIABLE_DECLARATION__INITIALIZER = new CpgEdge<>(
-            VariableDeclaration::getInitializer, VariableDeclaration::setInitializer);
+    public static final CpgEdge<Variable, Expression> VARIABLE_DECLARATION__INITIALIZER = optionalAstSlot(Variable::getInitializerEdge);
+    /**
+     * A match-only relation to the node that owns a variable's scope, not the AST slot that holds the declaration.
+     */
+    public static final CpgEdge<Variable, AstNode> VARIABLE_DECLARATION__SCOPE_OWNER = new CpgEdge<>(variable -> {
+        Scope scope = variable.getScope();
+        return scope == null ? null : scope.getAstNode();
+    }, null, ANALYTIC);
     /**
      * An edge from a while statement to its statement.
      */
-    public static final CpgEdge<WhileStatement, Statement> WHILE_STATEMENT__STATEMENT = new CpgEdge<>(WhileStatement::getStatement,
-            WhileStatement::setStatement);
+    public static final CpgEdge<While, Expression> WHILE_STATEMENT__STATEMENT = optionalAstSlot(While::getStatementEdge);
     /**
      * An edge from a while statement to its condition.
      */
-    public static final CpgEdge<WhileStatement, Expression> WHILE_STATEMENT__CONDITION = new CpgEdge<>(WhileStatement::getCondition,
-            WhileStatement::setCondition);
+    public static final CpgEdge<While, Expression> WHILE_STATEMENT__CONDITION = optionalAstSlot(While::getConditionEdge);
 
     /**
      * An edge from a do statement to its statement.
      */
-    public static final CpgEdge<DoStatement, Statement> DO_STATEMENT__STATEMENT = new CpgEdge<>(DoStatement::getStatement, DoStatement::setStatement);
+    public static final CpgEdge<DoWhile, Expression> DO_STATEMENT__STATEMENT = optionalAstSlot(DoWhile::getStatementEdge);
     /**
      * An edge from a do statement to its condition.
      */
-    public static final CpgEdge<DoStatement, Expression> DO_STATEMENT__CONDITION = new CpgEdge<>(DoStatement::getCondition,
-            DoStatement::setCondition);
+    public static final CpgEdge<DoWhile, Expression> DO_STATEMENT__CONDITION = optionalAstSlot(DoWhile::getConditionEdge);
 
     static {
         edgesBySourceType = new HashMap<>();
         edgesByTargetType = new HashMap<>();
 
-        register(ASSIGN_EXPRESSION__LHS, AssignExpression.class, Expression.class);
-        register(ASSIGN_EXPRESSION__RHS, AssignExpression.class, Expression.class);
+        register(ASSIGN_EXPRESSION__LHS, Assign.class, Expression.class);
+        register(ASSIGN_EXPRESSION__RHS, Assign.class, Expression.class);
         register(BINARY_OPERATOR__LHS, BinaryOperator.class, Expression.class);
         register(BINARY_OPERATOR__RHS, BinaryOperator.class, Expression.class);
-        register(BLOCK__STATEMENTS, Block.class, Statement.class);
-        register(CALL_EXPRESSION__ARGUMENTS, CallExpression.class, Expression.class);
-        register(CALL_EXPRESSION__CALLEE, CallExpression.class, Expression.class);
+        register(BLOCK__STATEMENTS, Block.class, Expression.class);
+        register(CALL_EXPRESSION__ARGUMENTS, Call.class, Expression.class);
+        register(CALL_EXPRESSION__CALLEE, Call.class, Expression.class);
         register(DECLARATION_STATEMENT__DECLARATIONS, DeclarationStatement.class, Declaration.class);
-        register(DO_STATEMENT__CONDITION, DoStatement.class, Expression.class);
-        register(DO_STATEMENT__STATEMENT, DoStatement.class, Statement.class);
-        register(FOR_EACH_STATEMENT__STATEMENT, ForEachStatement.class, Statement.class);
-        register(FOR_STATEMENT__CONDITION, ForStatement.class, Expression.class);
-        register(FOR_STATEMENT__INITIALIZER_STATEMENT, ForStatement.class, Statement.class);
-        register(FOR_STATEMENT__ITERATION_STATEMENT, ForStatement.class, Statement.class);
-        register(FOR_STATEMENT__STATEMENT, ForStatement.class, Statement.class);
+        register(DO_STATEMENT__CONDITION, DoWhile.class, Expression.class);
+        register(DO_STATEMENT__STATEMENT, DoWhile.class, Expression.class);
+        register(FOR_EACH_STATEMENT__STATEMENT, ForEach.class, Expression.class);
+        register(FOR_STATEMENT__CONDITION, For.class, Expression.class);
+        register(FOR_STATEMENT__INITIALIZER_STATEMENT, For.class, Expression.class);
+        register(FOR_STATEMENT__ITERATION_STATEMENT, For.class, Expression.class);
+        register(FOR_STATEMENT__STATEMENT, For.class, Expression.class);
         register(FUNCTION_TYPE__PARAMETERS, FunctionType.class, Type.class);
         register(FUNCTION_TYPE__RETURN_TYPES, FunctionType.class, Type.class);
-        register(IF_STATEMENT__CONDITION, IfStatement.class, Expression.class);
-        register(IF_STATEMENT__ELSE_STATEMENT, IfStatement.class, Statement.class);
-        register(IF_STATEMENT__THEN_STATEMENT, IfStatement.class, Statement.class);
-        register(MEMBER_EXPRESSION__BASE, MemberExpression.class, Expression.class);
-        register(METHOD_DECLARATION__BODY, MethodDeclaration.class, Statement.class);
-        register(METHOD_DECLARATION__PARAMETERS, MethodDeclaration.class, ParameterDeclaration.class);
-        register(METHOD_DECLARATION__RECORD_DECLARATION, MethodDeclaration.class, RecordDeclaration.class);
-        register(NAMESPACE_DECLARATION__DECLARATIONS, NamespaceDeclaration.class, Declaration.class);
-        register(RECORD_DECLARATION__FIELDS, RecordDeclaration.class, FieldDeclaration.class);
-        register(RECORD_DECLARATION__METHODS, RecordDeclaration.class, MethodDeclaration.class);
-        register(RETURN_STATEMENT__RETURN_VALUES, ReturnStatement.class, Expression.class);
-        register(SUBSCRIPT_EXPRESSION__ARRAY_EXPRESSION, SubscriptExpression.class, Expression.class);
-        register(SUBSCRIPT_EXPRESSION__SUBSCRIPT_EXPRESSION, SubscriptExpression.class, Expression.class);
-        register(TRANSLATION_UNIT__DECLARATIONS, TranslationUnitDeclaration.class, Declaration.class);
+        register(IF_STATEMENT__CONDITION, IfElse.class, Expression.class);
+        register(IF_STATEMENT__ELSE_STATEMENT, IfElse.class, Expression.class);
+        register(IF_STATEMENT__THEN_STATEMENT, IfElse.class, Expression.class);
+        register(MEMBER_EXPRESSION__BASE, MemberAccess.class, Expression.class);
+        register(METHOD_DECLARATION__BODY, Method.class, Expression.class);
+        register(METHOD_DECLARATION__PARAMETERS, Method.class, Parameter.class);
+        register(METHOD_DECLARATION__RECORD_DECLARATION, Method.class, Record.class);
+        register(NAMESPACE_DECLARATION__DECLARATIONS, Namespace.class, Declaration.class);
+        register(RECORD_DECLARATION__FIELDS, Record.class, Field.class);
+        register(RECORD_DECLARATION__METHODS, Record.class, Method.class);
+        register(RETURN_STATEMENT__RETURN_VALUES, Return.class, Expression.class);
+        register(SUBSCRIPT_EXPRESSION__ARRAY_EXPRESSION, Subscription.class, Expression.class);
+        register(SUBSCRIPT_EXPRESSION__SUBSCRIPT_EXPRESSION, Subscription.class, Expression.class);
+        register(TRANSLATION_UNIT__DECLARATIONS, TranslationUnit.class, Declaration.class);
+        register(THROW__EXCEPTION, Throw.class, Expression.class);
         register(UNARY_OPERATOR__INPUT, UnaryOperator.class, Expression.class);
         register(VALUE_DECLARATION__TYPE, ValueDeclaration.class, Type.class);
-        register(VARIABLE_DECLARATION__INITIALIZER, VariableDeclaration.class, Expression.class);
-        register(WHILE_STATEMENT__CONDITION, WhileStatement.class, Expression.class);
-        register(WHILE_STATEMENT__STATEMENT, WhileStatement.class, Statement.class);
+        register(VARIABLE_DECLARATION__INITIALIZER, Variable.class, Expression.class);
+        register(WHILE_STATEMENT__CONDITION, While.class, Expression.class);
+        register(WHILE_STATEMENT__STATEMENT, While.class, Expression.class);
     }
 
     private Edges() {

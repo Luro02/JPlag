@@ -80,7 +80,7 @@
         <version.argparser4j>0.9.0</version.argparser4j>
         <version.assertj>3.27.7</version.assertj>
         <version.auto-service>1.1.1</version.auto-service>
-        <version.cpg>8.3.0</version.cpg>
+        <version.cpg>11.0.6</version.cpg>
         <version.corenlp>4.6.0</version.corenlp>
         <version.eclipse.core>3.24.100</version.eclipse.core>
         <version.eclipse.emfatic>1.1.0</version.eclipse.emfatic>
@@ -90,10 +90,12 @@
         <version.icu-charset>79.1</version.icu-charset>
         <version.jaxen>2.0.6</version.jaxen>
         <version.jackson>3.3.0</version.jackson>
+        <version.javaparser>3.28.1</version.javaparser>
         <version.jdom>2.0.6.1</version.jdom>
         <version.jgrapht>1.5.3</version.jgrapht>
         <version.junit>6.1.3</version.junit>
         <version.kotlin>2.3.10</version.kotlin>
+        <version.kotlin.stdlib>2.4.21</version.kotlin.stdlib>
         <version.mockito>5.25.0</version.mockito>
         <version.picocli>4.7.7</version.picocli>
         <version.progressbar>0.10.2</version.progressbar>
@@ -282,9 +284,14 @@
                 <version>${version.cpg}</version>
             </dependency>
             <dependency>
+                <groupId>com.github.javaparser</groupId>
+                <artifactId>javaparser-symbol-solver-core</artifactId>
+                <version>${version.javaparser}</version>
+            </dependency>
+            <dependency>
                 <groupId>org.jetbrains.kotlin</groupId>
                 <artifactId>kotlin-stdlib</artifactId>
-                <version>${version.kotlin}</version>
+                <version>${version.kotlin.stdlib}</version>
             </dependency>
             <dependency>
                 <groupId>org.jetbrains.kotlin</groupId>

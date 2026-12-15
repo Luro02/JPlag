@@ -9,8 +9,9 @@ import java.util.Optional;
 import java.util.function.UnaryOperator;
 
 import de.fraunhofer.aisec.cpg.TranslationResult;
+import de.fraunhofer.aisec.cpg.graph.AstNode;
 import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnitDeclaration;
+import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit;
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker;
 import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation;
 
@@ -46,9 +47,23 @@ public final class TokenIdentityTracker {
      */
     public void initialize(TranslationResult result, UnaryOperator<Path> originalPath) {
         anchors.clear();
-        // Sort translation units by name to guarantee a deterministic traversal order across runs
-        result.getComponents().stream().flatMap(component -> component.getTranslationUnits().stream()).sorted(Comparator.comparing(Node::getName))
-                .forEach(unit -> initialize(unit, originalPath.apply(Path.of(unit.getName().toString()))));
+        // Sort translation units by file to guarantee a deterministic traversal order across runs
+        result.getComponents().stream().flatMap(component -> component.getTranslationUnits().stream())
+                .sorted(Comparator.comparing(unit -> sourceFile(unit).toString()))
+                .forEach(unit -> initialize(unit, originalPath.apply(sourceFile(unit))));
+    }
+
+    /**
+     * Returns the file a translation unit was parsed from.
+     * <p>
+     * CPG names a translation unit by its path relative to the analyzed directory, or only by its file name when it lies
+     * outside that directory, so the name cannot be used to open the file. The unit's location still refers to the absolute
+     * file. The Java frontend sets that location for every parsed file, including an empty one.
+     * @param unit a translation unit created by the Java frontend
+     * @return the absolute path of the parsed file, as CPG read it (before mapping back to the original input)
+     */
+    public static Path sourceFile(TranslationUnit unit) {
+        return Path.of(unit.getLocation().getArtifactLocation().getUri());
     }
 
     static String sourceKey(Path file) {
@@ -57,12 +72,11 @@ public final class TokenIdentityTracker {
         return normalized.getFileSystem() == FileSystems.getDefault() ? normalized.toString() : normalized.toUri().toString();
     }
 
-    private void initialize(TranslationUnitDeclaration unit, Path source) {
+    private void initialize(TranslationUnit unit, Path source) {
         anchors.put(unit, sourceKey(source) + "#");
 
         // Use an iterative walker to avoid stack overflows
-        var walker = new SubgraphWalker.IterativeGraphWalker();
-        walker.setStrategy(node -> {
+        var walker = new SubgraphWalker.IterativeGraphWalker<AstNode>(node -> {
             // Children have to be sorted too to ensure sibling indices are deterministic
             var children = node.getAstChildren().stream().sorted(SOURCE_ORDER).toList();
 

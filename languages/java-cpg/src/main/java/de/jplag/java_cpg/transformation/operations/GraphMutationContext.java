@@ -1,12 +1,14 @@
 package de.jplag.java_cpg.transformation.operations;
 
-import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
+
+import org.jetbrains.annotations.Nullable;
 
 import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.edge.PropertyEdge;
+import de.fraunhofer.aisec.cpg.graph.edges.flows.EvaluationOrder;
 import de.jplag.NormalizationRecorder;
 import de.jplag.java_cpg.token.TokenIdentityTracker;
 
@@ -15,7 +17,7 @@ import de.jplag.java_cpg.token.TokenIdentityTracker;
  */
 public final class GraphMutationContext implements AutoCloseable {
     private final Node dummyNeighbor;
-    private final Set<PropertyEdge<Node>> temporaryEdges;
+    private final Map<EvaluationOrder, EvaluationOrder> detachedIncomingByOriginal;
     private final NormalizationRecorder recorder;
     private final TokenIdentityTracker tokenIdentities;
     private volatile boolean closed;
@@ -32,8 +34,9 @@ public final class GraphMutationContext implements AutoCloseable {
      * @param recorder receives token snapshots during this translation
      */
     public GraphMutationContext(NormalizationRecorder recorder) {
-        this.dummyNeighbor = new Node();
-        this.temporaryEdges = Collections.newSetFromMap(new IdentityHashMap<>());
+        this.dummyNeighbor = new Node() {
+        };
+        this.detachedIncomingByOriginal = new IdentityHashMap<>();
         this.closed = false;
         this.recorder = Objects.requireNonNull(recorder);
         this.tokenIdentities = new TokenIdentityTracker();
@@ -62,22 +65,25 @@ public final class GraphMutationContext implements AutoCloseable {
         return tokenIdentities;
     }
 
-    /**
-     * Registers an edge entering the dummy, retaining it for final reciprocal cleanup.
-     * @param edge incoming edge
-     */
-    void registerIncomingEdge(PropertyEdge<Node> edge) {
-        temporaryEdges.add(edge);
-        dummyNeighbor.addPrevEOG(edge);
+    void rememberDetachedIncomingHalf(EvaluationOrder original, EvaluationOrder incoming) {
+        detachedIncomingByOriginal.put(original, incoming);
     }
 
     /**
-     * Registers an edge leaving the dummy, retaining it for final reciprocal cleanup.
-     * @param edge outgoing edge
+     * Looks up the half that still enters the original target after an edge was cut. The original edge itself becomes the
+     * half that leaves the original source. Saving that original object before editing distinguishes parallel cuts that
+     * have the same endpoints.
+     * @param original edge captured before the cut
+     * @return the incoming half from the most recent cut, or {@code null} if no such half remains attached to the
+     * intermediary node
      */
-    void registerOutgoingEdge(PropertyEdge<Node> edge) {
-        temporaryEdges.add(edge);
-        dummyNeighbor.addNextEOG(edge);
+    @Nullable
+    public EvaluationOrder getDetachedIncomingHalf(EvaluationOrder original) {
+        var incoming = detachedIncomingByOriginal.get(original);
+        if (incoming != null && incoming.getStart() == dummyNeighbor && dummyNeighbor.getNextEOGEdges().stream().anyMatch(edge -> edge == incoming)) {
+            return incoming;
+        }
+        return null;
     }
 
     /**
@@ -88,17 +94,10 @@ public final class GraphMutationContext implements AutoCloseable {
         if (closed) {
             return;
         }
-        // Pass cleanup may already have removed an edge from the dummy's own lists.
-        temporaryEdges.addAll(dummyNeighbor.getNextEOGEdges());
-        temporaryEdges.addAll(dummyNeighbor.getPrevEOGEdges());
-        temporaryEdges.forEach(edge -> {
-            if (edge.getStart() == dummyNeighbor || edge.getEnd() == dummyNeighbor) {
-                TransformationUtil.removeEogEdge(edge);
-            }
-        });
-        dummyNeighbor.getNextEOGEdges().clear();
-        dummyNeighbor.getPrevEOGEdges().clear();
-        temporaryEdges.clear();
+        // Reattached halves are no longer in these lists and must survive the translation.
+        List.copyOf(dummyNeighbor.getNextEOGEdges()).forEach(TransformationUtil::removeEogEdge);
+        List.copyOf(dummyNeighbor.getPrevEOGEdges()).forEach(TransformationUtil::removeEogEdge);
+        detachedIncomingByOriginal.clear();
         tokenIdentities.clear();
 
         closed = true;

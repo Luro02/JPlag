@@ -22,6 +22,7 @@ internal fun TranslationContext.tokenize(result: TranslationResult): List<Token>
     val listener = CpgTokenizer(configuration.mutationContext, configuration.originalPath)
     NodeOrderStrategy().walk(
         result,
+        CpgTokenizer::isSynthesizedMethodReference,
         { node -> listener.visit(node).ifPresent(tokens::add) },
         { node -> listener.exit(node).ifPresent(tokens::add) }
     )

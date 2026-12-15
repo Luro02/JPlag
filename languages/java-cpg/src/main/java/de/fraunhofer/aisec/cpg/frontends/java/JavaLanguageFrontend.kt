@@ -48,28 +48,27 @@ import com.github.javaparser.resolution.types.ResolvedVoidType
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
-import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver
-import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import de.fraunhofer.aisec.cpg.TranslationContext
 import de.fraunhofer.aisec.cpg.frontends.Language
 import de.fraunhofer.aisec.cpg.frontends.LanguageFrontend
+import de.fraunhofer.aisec.cpg.frontends.SupportsNewParse
 import de.fraunhofer.aisec.cpg.frontends.TranslationException
 import de.fraunhofer.aisec.cpg.graph.*
 import de.fraunhofer.aisec.cpg.graph.Annotation
-import de.fraunhofer.aisec.cpg.graph.declarations.NamespaceDeclaration
-import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnitDeclaration
+import de.fraunhofer.aisec.cpg.graph.declarations.Namespace
+import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
+import de.fraunhofer.aisec.cpg.graph.edges.scopes.ImportStyle
+import de.fraunhofer.aisec.cpg.graph.expressions.Expression
 import de.fraunhofer.aisec.cpg.graph.scopes.Scope
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Expression
 import de.fraunhofer.aisec.cpg.helpers.Benchmark
-import de.fraunhofer.aisec.cpg.helpers.CommonPath
 import de.fraunhofer.aisec.cpg.passes.JavaExternalTypeHierarchyResolver
-import de.fraunhofer.aisec.cpg.passes.JavaImportResolver
+import de.fraunhofer.aisec.cpg.passes.JavaExtraPass
 import de.fraunhofer.aisec.cpg.passes.configuration.RegisterExtraPass
 import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation
 import de.fraunhofer.aisec.cpg.sarif.Region
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.IOException
+import java.nio.file.Path
 import java.util.function.Consumer
 import kotlin.jvm.optionals.getOrNull
 
@@ -77,13 +76,13 @@ import kotlin.jvm.optionals.getOrNull
 @RegisterExtraPass(
     JavaExternalTypeHierarchyResolver::class
 ) // this pass is always required for Java
-@RegisterExtraPass(JavaImportResolver::class)
-open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: TranslationContext) :
-    LanguageFrontend<Node, Type>(language, ctx) {
+@RegisterExtraPass(JavaExtraPass::class)
+open class JavaLanguageFrontend(ctx: TranslationContext, language: Language<JavaLanguageFrontend>) :
+    LanguageFrontend<Node, Type>(ctx, language), SupportsNewParse {
 
     var context: CompilationUnit? = null
     var javaSymbolResolver: JavaSymbolSolver?
-    val nativeTypeResolver = CombinedTypeSolver()
+    val nativeTypeResolver: CombinedTypeSolver
 
     lateinit var expressionHandler: ExpressionHandler
     lateinit var statementHandler: StatementHandler
@@ -100,63 +99,115 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
     }
 
     @Throws(TranslationException::class)
-    override fun parse(file: File): TranslationUnitDeclaration {
-        // load in the file
+    override fun parse(file: File): TranslationUnit {
         return try {
-            val parserConfiguration = ParserConfiguration()
-            parserConfiguration.setSymbolResolver(javaSymbolResolver)
-            val parser = JavaParser(parserConfiguration)
-
-            // parse the file
-            var bench = Benchmark(this.javaClass, "Parsing source file")
-
-            context = parse(file, parser)
-            bench.addMeasurement()
-            bench = Benchmark(this.javaClass, "Transform to CPG")
-            context?.setData(Node.SYMBOL_RESOLVER_KEY, javaSymbolResolver)
-
-            // starting point is always a translation declaration
-            val fileDeclaration = newTranslationUnitDeclaration(file.toString(), rawNode = context)
-            currentTU = fileDeclaration
-            scopeManager.resetToGlobal(fileDeclaration)
-            val packDecl = context?.packageDeclaration?.orElse(null)
-            var namespaceDeclaration: NamespaceDeclaration? = null
-            if (packDecl != null) {
-                namespaceDeclaration =
-                    newNamespaceDeclaration(packDecl.name.asString(), rawNode = packDecl)
-                scopeManager.addDeclaration(namespaceDeclaration)
-                scopeManager.enterScope(namespaceDeclaration)
-            }
-
-            for (type in context?.types ?: listOf()) {
-                // handle each type. all declaration in this type will be added by the scope manager
-                // along
-                // the way
-                val declaration = declarationHandler.handle(type)
-                scopeManager.addDeclaration(declaration)
-            }
-
-            for (anImport in context?.imports ?: listOf()) {
-                val incl = newIncludeDeclaration(anImport.nameAsString)
-                scopeManager.addDeclaration(incl)
-            }
-
-            if (namespaceDeclaration != null) {
-                scopeManager.leaveScope(namespaceDeclaration)
-            }
-            bench.addMeasurement()
-            fileDeclaration
+            parse(file.readText(Charsets.UTF_8), file.toPath())
         } catch (ex: IOException) {
             throw TranslationException(ex)
         }
     }
 
-    @Throws(TranslationException::class, FileNotFoundException::class)
-    fun parse(file: File?, parser: JavaParser): CompilationUnit {
-        val result = parser.parse(file)
+    @Throws(TranslationException::class)
+    override fun parse(content: String, path: Path?): TranslationUnit {
+        val parserConfiguration = ParserConfiguration()
+        parserConfiguration.setSymbolResolver(javaSymbolResolver)
+        parserConfiguration.languageLevel = frontendConfiguration.languageLevel
+        val parser = JavaParser(parserConfiguration)
+
+        // parse the content
+        var bench = Benchmark(this.javaClass, "Parsing source file")
+
+        context = parseCompilationUnit(content, path, parser)
+        // Unlike JavaParser.parse(File), parsing from a String does not attach Storage
+        // automatically. Attach it ourselves when a path is known, so that locationOf() (which
+        // reads CompilationUnit.storage) keeps working for content-based parsing too.
+        path?.let { context?.setStorage(it) }
+        bench.addMeasurement()
+        bench = Benchmark(this.javaClass, "Transform to CPG")
+        context?.setData(Node.SYMBOL_RESOLVER_KEY, javaSymbolResolver)
+
+        // starting point is always a translation declaration
+        val tud = newTranslationUnit(path?.toString() ?: "unknown", rawNode = context)
+        currentTU = tud
+        scopeManager.resetToGlobal(tud)
+        val packDecl = context?.packageDeclaration?.orElse(null)
+
+        // We need to create nested namespace (if we have a package declaration) so that we have
+        // correct symbols on the global scope. Otherwise, we put everything directly into the
+        // translation unit
+        val holder =
+            packDecl?.name?.toString()?.split(language.namespaceDelimiter)?.fold(null) {
+                previous: Namespace?,
+                segment ->
+                val fqn = previous?.name.fqn(segment)
+
+                val nsd = newNamespace(fqn, rawNode = packDecl, holder = previous ?: tud)
+                scopeManager.enterScope(nsd)
+                nsd
+            } ?: tud
+
+        for (type in context?.types ?: listOf()) {
+            // handle each type. all declaration in this type will be added by the scope manager
+            // along the way
+            val declaration = declarationHandler.handle(type)
+            if (declaration != null) {
+                scopeManager.addDeclaration(declaration)
+                holder.addDeclaration(declaration)
+            }
+        }
+
+        // We put imports and includes directly into the file scope, because otherwise the
+        // import would be visible as symbols in the whole namespace
+        scopeManager.enterScope(tud)
+        for (anImport in context?.imports ?: listOf()) {
+            // `import a.b.C;` imports a single symbol from the namespace `a.b` and `import
+            // a.b.*;` all of them. Static imports (`import static a.b.C.m;`) do the same, but
+            // import from the record `a.b.C` instead.
+            val style =
+                if (anImport.isAsterisk) {
+                    ImportStyle.IMPORT_ALL_SYMBOLS_FROM_NAMESPACE
+                } else {
+                    ImportStyle.IMPORT_SINGLE_SYMBOL_FROM_NAMESPACE
+                }
+            newImport(
+                parseName(anImport.nameAsString),
+                style = style,
+                rawNode = anImport,
+                holder = tud,
+            ) {
+                it.modifiers = if (anImport.isStatic) setOf(STATIC) else setOf()
+                language.applyModifiers(it, scopeManager.currentScope)
+            }
+        }
+
+        // We create an implicit import for "java.lang.*"
+        newImport(
+                parseName("java.lang"),
+                style = ImportStyle.IMPORT_ALL_SYMBOLS_FROM_NAMESPACE,
+                holder = tud,
+            )
+            .implicit("import java.lang.*")
+        scopeManager.leaveScope(tud)
+
+        if (holder is Namespace) {
+            tud.allChildren<Namespace>().reversed().forEach { scopeManager.leaveScope(it) }
+        }
+        bench.addMeasurement()
+        return tud
+    }
+
+    @Throws(TranslationException::class)
+    private fun parseCompilationUnit(
+        content: String,
+        path: Path?,
+        parser: JavaParser,
+    ): CompilationUnit {
+        val result = parser.parse(content)
         val optional = result.result
         if (optional.isEmpty) {
-            throw TranslationException("JavaParser could not parse file")
+            throw TranslationException(
+                "JavaParser could not parse the content" + (path?.let { " of $it" } ?: "")
+            )
         }
         if (optional.get().parsed == Parsedness.PARSED) {
             log.debug("Successfully parsed java file")
@@ -172,7 +223,10 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
                     log.error(sb.toString())
                 }
             )
-            log.error("Could not parse the file {} correctly! AST may be empty", file)
+            log.error(
+                "Could not parse {} correctly! AST may be empty",
+                path?.toString() ?: "<in-memory content>",
+            )
         }
         return optional.get()
     }
@@ -199,7 +253,7 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
                     r.begin.line,
                     r.begin.column,
                     r.end.line,
-                    r.end.column + 1
+                    r.end.column + 1,
                 ) // +1 for SARIF compliance
             return PhysicalLocation(storage.path.toUri(), region)
         }
@@ -208,16 +262,16 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
 
     fun <N : Node, T : Type> getTypeAsGoodAsPossible(
         nodeWithType: NodeWithType<N, T>,
-        resolved: ResolvedValueDeclaration
+        resolved: ResolvedValueDeclaration,
     ): de.fraunhofer.aisec.cpg.graph.types.Type {
         return try {
             val type = nodeWithType.typeAsString
             if (type == "var") {
                 unknownType()
             } else typeOf(resolved.type)
-        } catch (ex: RuntimeException) {
+        } catch (_: RuntimeException) {
             getTypeFromImportIfPossible(nodeWithType.type)
-        } catch (ex: NoClassDefFoundError) {
+        } catch (_: NoClassDefFoundError) {
             getTypeFromImportIfPossible(nodeWithType.type)
         }
     }
@@ -227,9 +281,9 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
             if (type.toString() == "var") {
                 unknownType()
             } else typeOf(type.resolve())
-        } catch (ex: RuntimeException) {
+        } catch (_: RuntimeException) {
             getTypeFromImportIfPossible(type)
-        } catch (ex: NoClassDefFoundError) {
+        } catch (_: NoClassDefFoundError) {
             getTypeFromImportIfPossible(type)
         }
     }
@@ -238,7 +292,7 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
     fun getQualifiedMethodNameAsGoodAsPossible(callExpr: MethodCallExpr): String {
         return try {
             callExpr.resolve().qualifiedName
-        } catch (ex: RuntimeException) {
+        } catch (_: RuntimeException) {
             val scope = callExpr.scope
             if (scope.isPresent) {
                 val expression = scope.get()
@@ -252,7 +306,7 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
                 }
                 if (scope.get().toString() == THIS) {
                     // this is not strictly true. This could also be a function of a superclass,
-                    // but is the best we can do for now. If the superclass would be known,
+                    // but is the best we can do for now. If the superclass was known,
                     // this would already be resolved by the Java resolver
                     fqn(callExpr.nameAsString).toString()
                 } else {
@@ -271,7 +325,7 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
                 // this is not strictly true. This could also be a function of a superclass or from
                 // a static asterisk import
             }
-        } catch (ex: NoClassDefFoundError) {
+        } catch (_: NoClassDefFoundError) {
             val scope = callExpr.scope
             if (scope.isPresent) {
                 val expression = scope.get()
@@ -318,7 +372,7 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
         return null
     }
 
-    fun getQualifiedNameFromImports(className: String?): Name? {
+    fun getQualifiedNameFromImports(className: String?, includeStatic: Boolean = true): Name? {
         if (context != null && className != null) {
             val name = parseName(className)
 
@@ -327,6 +381,10 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
                 // Skip asterisk imports, otherwise the name comparison below will get confused
                 // and we are looking for directly imported classes here only
                 if (importDeclaration.isAsterisk) {
+                    continue
+                }
+
+                if (!includeStatic && importDeclaration.isStatic) {
                     continue
                 }
 
@@ -342,22 +400,22 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
 
     fun <N : Node, T : Type> getReturnTypeAsGoodAsPossible(
         nodeWithType: NodeWithType<N, T>,
-        resolved: ResolvedMethodDeclaration
+        resolved: ResolvedMethodDeclaration,
     ): de.fraunhofer.aisec.cpg.graph.types.Type {
         return try {
             // Resolve type first with ParameterizedType
             var type: de.fraunhofer.aisec.cpg.graph.types.Type? =
                 typeManager.getTypeParameter(
                     scopeManager.currentRecord,
-                    resolved.returnType.describe()
+                    resolved.returnType.describe(),
                 )
             if (type == null) {
                 type = typeOf(resolved.returnType)
             }
             type
-        } catch (ex: RuntimeException) {
+        } catch (_: RuntimeException) {
             getTypeFromImportIfPossible(nodeWithType.type)
-        } catch (ex: NoClassDefFoundError) {
+        } catch (_: NoClassDefFoundError) {
             getTypeFromImportIfPossible(nodeWithType.type)
         }
     }
@@ -372,10 +430,10 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
     private fun getFQNInCurrentPackage(simpleName: String): String {
         // TODO: Somehow we cannot use scopeManager.currentNamespace. not sure why
         val theScope =
-            scopeManager.firstScopeOrNull { scope: Scope -> scope.astNode is NamespaceDeclaration }
+            scopeManager.firstScopeOrNull { scope: Scope -> scope.astNode is Namespace }
                 ?: return simpleName
         // If scope is null we are in a default package
-        return theScope.name?.fqn(simpleName).toString()
+        return theScope.name.fqn(simpleName).toString()
     }
 
     private fun getTypeFromImportIfPossible(type: Type): de.fraunhofer.aisec.cpg.graph.types.Type {
@@ -419,10 +477,8 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
     }
 
     override fun cleanup() {
-        // FIXME: Remove this CPG 8.3.0 overlay once cache clearing shares JavaParserFacade.get's monitor upstream.
-        synchronized(JavaParserFacade::class.java) {
-            JavaParserFacade.clearInstances()
-        }
+        // Share get()'s monitor until JavaParser also synchronizes clearInstances().
+        synchronized(JavaParserFacade::class.java) { JavaParserFacade.clearInstances() }
         super.cleanup()
 
         context = null
@@ -438,12 +494,9 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
      * @param node the node
      * @param owner the AST owner node
      */
-    fun processAnnotations(
-        node: de.fraunhofer.aisec.cpg.graph.Node,
-        owner: NodeWithAnnotations<*>
-    ) {
+    fun processAnnotations(node: AstNode, owner: NodeWithAnnotations<*>) {
         if (config.processAnnotations) {
-            node.addAnnotations(handleAnnotations(owner))
+            node.annotations += handleAnnotations(owner)
         }
     }
 
@@ -460,7 +513,7 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
                         newAnnotationMember(
                             pair.nameAsString,
                             expressionHandler.handle(pair.value) as Expression,
-                            rawNode = pair.value
+                            rawNode = pair.value,
                         )
                     members.add(member)
                 }
@@ -472,7 +525,7 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
                         newAnnotationMember(
                             ANNOTATION_MEMBER_VALUE,
                             expressionHandler.handle(value) as Expression,
-                            rawNode = value
+                            rawNode = value,
                         )
                     members.add(member)
                 }
@@ -491,7 +544,7 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
             is ClassOrInterfaceType ->
                 objectType(
                     type.nameWithScope,
-                    type.typeArguments.getOrNull()?.map { this.typeOf(it) } ?: listOf()
+                    type.typeArguments.getOrNull()?.map { this.typeOf(it) } ?: listOf(),
                 )
             is ReferenceType -> objectType(type.asString())
             else -> objectType(type.asString())
@@ -514,23 +567,14 @@ open class JavaLanguageFrontend(language: Language<JavaLanguageFrontend>, ctx: T
         const val ANNOTATION_MEMBER_VALUE = "value"
     }
 
+    override val frontendConfiguration: JavaFrontendConfiguration by lazy {
+        (this.ctx.config.frontendConfigurations[this::class] as? JavaFrontendConfiguration)
+            ?: JavaFrontendConfiguration()
+    }
+
     init {
-        val reflectionTypeSolver = ReflectionTypeSolver()
-        nativeTypeResolver.add(reflectionTypeSolver)
-        var root = config.topLevel
-        if (root == null && config.softwareComponents.size == 1) {
-            root =
-                config.softwareComponents[config.softwareComponents.keys.first()]?.let {
-                    CommonPath.commonPath(it)
-                }
-        }
-        if (root == null) {
-            log.warn("Could not determine source root for {}", config.softwareComponents)
-        } else {
-            log.info("Source file root used for type solver: {}", root)
-            val javaParserTypeSolver = JavaParserTypeSolver(root)
-            nativeTypeResolver.add(javaParserTypeSolver)
-        }
+        nativeTypeResolver = @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
+            (language as JavaLanguage).typeSolverFor(ctx)
         javaSymbolResolver = JavaSymbolSolver(nativeTypeResolver)
     }
 }

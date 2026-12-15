@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import de.fraunhofer.aisec.cpg.TranslationContext;
+import de.fraunhofer.aisec.cpg.graph.AstNode;
 import de.fraunhofer.aisec.cpg.graph.Node;
 import de.jplag.java_cpg.transformation.TransformationException;
 import de.jplag.java_cpg.transformation.matching.edges.CpgEdge;
@@ -54,7 +55,7 @@ public final class SetOperation<T extends Node, R extends Node> extends GraphOpe
         assert Objects.isNull(edge.getter().apply(parent));
         edge.setter().accept(parent, newChild);
         if (edge.isAst()) {
-            TransformationUtil.moveToParentScope(ctx, parent, newChild);
+            TransformationUtil.moveToParentScope(ctx, parent, (AstNode) newChild);
         }
 
         // Here, the EOG would be connected. Yet, this would be very hard because we do not have any EOG neighbors to

@@ -10,45 +10,48 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.jetbrains.annotations.NotNull;
 
 import de.fraunhofer.aisec.cpg.TranslationResult;
+import de.fraunhofer.aisec.cpg.graph.AstNode;
 import de.fraunhofer.aisec.cpg.graph.Component;
-import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.declarations.EnumDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.FunctionDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.MethodDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.NamespaceDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.RecordDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnitDeclaration;
-import de.fraunhofer.aisec.cpg.graph.statements.CatchClause;
-import de.fraunhofer.aisec.cpg.graph.statements.DoStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.ForEachStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.ForStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.IfStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.SwitchStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.SynchronizedStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.TryStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.WhileStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Block;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.CallExpression;
+import de.fraunhofer.aisec.cpg.graph.declarations.Enumeration;
+import de.fraunhofer.aisec.cpg.graph.declarations.Function;
+import de.fraunhofer.aisec.cpg.graph.declarations.Method;
+import de.fraunhofer.aisec.cpg.graph.declarations.Namespace;
+import de.fraunhofer.aisec.cpg.graph.declarations.Record;
+import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit;
+import de.fraunhofer.aisec.cpg.graph.expressions.Block;
+import de.fraunhofer.aisec.cpg.graph.expressions.Call;
+import de.fraunhofer.aisec.cpg.graph.expressions.CatchClause;
+import de.fraunhofer.aisec.cpg.graph.expressions.DoWhile;
+import de.fraunhofer.aisec.cpg.graph.expressions.For;
+import de.fraunhofer.aisec.cpg.graph.expressions.ForEach;
+import de.fraunhofer.aisec.cpg.graph.expressions.IfElse;
+import de.fraunhofer.aisec.cpg.graph.expressions.Switch;
+import de.fraunhofer.aisec.cpg.graph.expressions.Synchronized;
+import de.fraunhofer.aisec.cpg.graph.expressions.Try;
+import de.fraunhofer.aisec.cpg.graph.expressions.While;
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker;
 import de.fraunhofer.aisec.cpg.processing.IStrategy;
 import de.fraunhofer.aisec.cpg.processing.strategy.Strategy;
+import de.jplag.java_cpg.token.TokenIdentityTracker;
 
 import com.google.common.collect.Iterators;
 import kotlin.Unit;
+import kotlin.jvm.functions.Function1;
 
 /**
- * This class defines the order of visitation of the CPG {@link Node}s.
+ * This class defines the order of visitation of the CPG {@link AstNode}s.
  */
-public class NodeOrderStrategy implements IStrategy<Node> {
+public class NodeOrderStrategy implements IStrategy<AstNode> {
 
     private static final boolean USE_CALL_GRAPH_ORDER = true;
-    private List<MethodDeclaration> methodOrder;
+    private List<Method> methodOrder;
 
     /**
      * Creates a new {@link NodeOrderStrategy}.
@@ -59,39 +62,39 @@ public class NodeOrderStrategy implements IStrategy<Node> {
 
     @Override
     @NotNull
-    public Iterator<Node> getIterator(Node node) {
+    public Iterator<AstNode> getIterator(AstNode node) {
         return switch (node) {
             case TranslationResult translationResult -> {
                 this.methodOrder = new MethodOrderStrategy().setupMethodCallGraphOrder(translationResult);
                 yield Strategy.INSTANCE.AST_FORWARD(node);
             }
             case Component c -> walkComponent(c);
-            case TranslationUnitDeclaration tu -> walkTranslationUnit(tu);
-            case RecordDeclaration recordDecl -> walkRecord(recordDecl);
-            case MethodDeclaration methodDecl -> Iterators.concat(methodDecl.getParameters().iterator(),
-                    Stream.<Node>ofNullable(methodDecl.getBody()).iterator());
-            case WhileStatement whileStatement -> children(whileStatement.getConditionDeclaration(), whileStatement.getCondition(),
+            case TranslationUnit tu -> walkTranslationUnit(tu);
+            case Record recordDecl -> walkRecord(recordDecl);
+            case Method methodDecl -> Iterators.concat(methodDecl.getParameters().iterator(),
+                    Stream.<AstNode>ofNullable(methodDecl.getBody()).iterator());
+            case While whileStatement -> children(whileStatement.getConditionDeclaration(), whileStatement.getCondition(),
                     whileStatement.getStatement());
-            case DoStatement doStatement -> children(doStatement.getStatement(), doStatement.getCondition());
-            case ForStatement forStatement -> children(forStatement.getInitializerStatement(), forStatement.getConditionDeclaration(),
+            case DoWhile doStatement -> children(doStatement.getStatement(), doStatement.getCondition());
+            case For forStatement -> children(forStatement.getInitializerStatement(), forStatement.getConditionDeclaration(),
                     forStatement.getCondition(), forStatement.getIterationStatement(), forStatement.getStatement());
-            case ForEachStatement forEachStatement -> children(forEachStatement.getVariable(), forEachStatement.getIterable(),
+            case ForEach forEachStatement -> children(forEachStatement.getVariable(), forEachStatement.getIterable(),
                     forEachStatement.getStatement());
-            case IfStatement ifStatement -> children(ifStatement.getInitializerStatement(), ifStatement.getConditionDeclaration(),
+            case IfElse ifStatement -> children(ifStatement.getInitializerStatement(), ifStatement.getConditionDeclaration(),
                     ifStatement.getCondition(), ifStatement.getThenStatement(), ifStatement.getElseStatement());
-            case SwitchStatement switchStatement -> children(switchStatement.getInitializerStatement(), switchStatement.getSelectorDeclaration(),
+            case Switch switchStatement -> children(switchStatement.getInitializerStatement(), switchStatement.getSelectorDeclaration(),
                     switchStatement.getSelector(), switchStatement.getStatement());
-            case SynchronizedStatement synchronizedStatement -> children(synchronizedStatement.getExpression(), synchronizedStatement.getBlock());
-            case TryStatement tryStatement -> Iterators.concat(tryStatement.getResources().iterator(), children(tryStatement.getTryBlock()),
+            case Synchronized synchronizedStatement -> children(synchronizedStatement.getExpression(), synchronizedStatement.getBlock());
+            case Try tryStatement -> Iterators.concat(tryStatement.getResources().iterator(), children(tryStatement.getTryBlock()),
                     tryStatement.getCatchClauses().iterator(), children(tryStatement.getFinallyBlock()));
             case CatchClause catchClause -> children(catchClause.getParameter(), catchClause.getBody());
-            case Block block -> block.getStatements().stream().<Node>map(statement -> statement).iterator();
-            case CallExpression call -> Iterators.concat(children(call.getCallee()), call.getArguments().iterator());
+            case Block block -> block.getStatements().stream().<AstNode>map(statement -> statement).iterator();
+            case Call call -> Iterators.concat(children(call.getCallee()), call.getArguments().iterator());
             default -> Strategy.INSTANCE.AST_FORWARD(node);
         };
     }
 
-    private static Iterator<Node> children(Node... nodes) {
+    private static Iterator<AstNode> children(AstNode... nodes) {
         return Stream.of(nodes).filter(Objects::nonNull).iterator();
     }
 
@@ -101,21 +104,38 @@ public class NodeOrderStrategy implements IStrategy<Node> {
      * @param onVisit the node visitor
      * @param onExit the node exit handler
      */
-    public void walk(Node root, Consumer<? super Node> onVisit, Consumer<? super Node> onExit) {
-        Deque<Node> stack = new ArrayDeque<>();
-        Consumer<Node> exit = node -> {
-            if (node instanceof CallExpression) {
+    public void walk(AstNode root, Consumer<? super AstNode> onVisit, Consumer<? super AstNode> onExit) {
+        walk(root, onVisit, onExit, this::getIterator);
+    }
+
+    /**
+     * Traverses structural children in token order, omitting selected nodes and their descendants.
+     * @param root the traversal root
+     * @param skipSubtree selects roots that neither visitor should see
+     * @param onVisit the node visitor
+     * @param onExit the node exit handler
+     */
+    public void walk(AstNode root, Predicate<? super AstNode> skipSubtree, Consumer<? super AstNode> onVisit, Consumer<? super AstNode> onExit) {
+        if (!skipSubtree.test(root)) {
+            walk(root, onVisit, onExit, node -> Iterators.filter(getIterator(node), child -> !skipSubtree.test(child)));
+        }
+    }
+
+    private void walk(AstNode root, Consumer<? super AstNode> onVisit, Consumer<? super AstNode> onExit,
+            Function1<AstNode, Iterator<AstNode>> successors) {
+        Deque<AstNode> stack = new ArrayDeque<>();
+        Consumer<AstNode> exit = node -> {
+            if (node instanceof Call) {
                 onVisit.accept(node);
             }
             onExit.accept(node);
         };
-        SubgraphWalker.IterativeGraphWalker walker = new SubgraphWalker.IterativeGraphWalker();
-        walker.setStrategy(this::getIterator);
+        var walker = new SubgraphWalker.IterativeGraphWalker<AstNode>(successors);
         walker.registerOnNodeVisit((node, parent) -> {
             while (!stack.isEmpty() && stack.peek() != parent) {
                 exit.accept(stack.pop());
             }
-            if (!(node instanceof CallExpression)) {
+            if (!(node instanceof Call)) {
                 onVisit.accept(node);
             }
             stack.push(node);
@@ -127,39 +147,39 @@ public class NodeOrderStrategy implements IStrategy<Node> {
         }
     }
 
-    private static Iterator<Node> walkTranslationUnit(TranslationUnitDeclaration tu) {
-        return getTopLevelRecords(tu).stream().<Node>map(record -> record).iterator();
+    private static Iterator<AstNode> walkTranslationUnit(TranslationUnit tu) {
+        return getTopLevelRecords(tu).stream().<AstNode>map(record -> record).iterator();
     }
 
-    private static Iterator<Node> walkComponent(Component component) {
+    private static Iterator<AstNode> walkComponent(Component component) {
         // FIXME: Keep file order stable until the parsing API handles sorting: https://github.com/jplag/JPlag/issues/3001
-        var files = component.getTranslationUnits().stream().sorted(Comparator.comparing(tu -> tu.getName().toString()))
+        var files = component.getTranslationUnits().stream().sorted(Comparator.comparing(tu -> TokenIdentityTracker.sourceFile(tu).toString()))
                 .collect(Collectors.partitioningBy(tu -> getTopLevelRecords(tu).stream().anyMatch(NodeOrderStrategy::isMainClass)));
 
         return Iterators.concat(files.get(true).iterator(), files.get(false).iterator());
     }
 
-    private static boolean isMainClass(RecordDeclaration recordDeclaration) {
+    private static boolean isMainClass(Record recordDeclaration) {
         return recordDeclaration.getMethods().stream().anyMatch(NodeOrderStrategy::isMainMethod);
     }
 
-    private static List<RecordDeclaration> getTopLevelRecords(Node node) {
-        List<RecordDeclaration> result = new ArrayList<>();
-        Deque<Node> declarations = new ArrayDeque<>(List.of(node));
+    private static List<Record> getTopLevelRecords(AstNode node) {
+        List<Record> result = new ArrayList<>();
+        Deque<AstNode> declarations = new ArrayDeque<>(List.of(node));
         while (!declarations.isEmpty()) {
-            Node declaration = declarations.removeFirst();
-            Collection<? extends Node> children = switch (declaration) {
+            AstNode declaration = declarations.removeFirst();
+            Collection<? extends AstNode> children = switch (declaration) {
                 case Component component -> component.getTranslationUnits();
-                case TranslationUnitDeclaration tu -> tu.getDeclarations();
-                case NamespaceDeclaration namespace -> namespace.getDeclarations();
-                case RecordDeclaration record -> {
+                case TranslationUnit tu -> tu.getDeclarations();
+                case Namespace namespace -> namespace.getDeclarations();
+                case Record record -> {
                     result.add(record);
                     yield List.of();
                 }
                 default -> List.of();
             };
 
-            for (Node child : children) {
+            for (AstNode child : children) {
                 if (child != null) {
                     declarations.addLast(child);
                 }
@@ -168,27 +188,27 @@ public class NodeOrderStrategy implements IStrategy<Node> {
         return result;
     }
 
-    private Iterator<Node> walkRecord(RecordDeclaration recordDecl) {
-        var methods = Stream.concat(recordDecl.getConstructors().stream(), recordDecl.getMethods().stream()).filter(MethodDeclaration::hasBody)
+    private Iterator<AstNode> walkRecord(Record recordDecl) {
+        var methods = Stream.concat(recordDecl.getConstructors().stream(), recordDecl.getMethods().stream()).filter(Method::hasBody)
                 .sorted(methodComparator()).iterator();
 
-        return Iterators.concat(recordDecl instanceof EnumDeclaration enumDecl ? enumDecl.getEntries().iterator() : Collections.emptyIterator(),
+        return Iterators.concat(recordDecl instanceof Enumeration enumDecl ? enumDecl.getEntries().iterator() : Collections.emptyIterator(),
                 recordDecl.getFields().iterator(), methods, recordDecl.getTemplates().iterator(), recordDecl.getRecords().iterator());
     }
 
-    static boolean isMainMethod(FunctionDeclaration function) {
-        return function instanceof MethodDeclaration method && method.isStatic() && method.getName().getLocalName().equals("main")
+    static boolean isMainMethod(Function function) {
+        return function instanceof Method method && method.isStatic() && method.getName().getLocalName().equals("main")
                 && method.getReturnTypes().size() == 1 && method.getReturnTypes().getFirst().getTypeName().equals("void");
     }
 
-    private Comparator<MethodDeclaration> methodComparator() {
-        Comparator<MethodDeclaration> sourceOrder = Comparator.comparing(
-                method -> method.getLocation() == null ? null : method.getLocation().getRegion(), Comparator.nullsLast(Comparator.naturalOrder()));
+    private Comparator<Method> methodComparator() {
+        Comparator<Method> sourceOrder = Comparator.comparing(method -> method.getLocation() == null ? null : method.getLocation().getRegion(),
+                Comparator.nullsLast(Comparator.naturalOrder()));
         if (!USE_CALL_GRAPH_ORDER || methodOrder == null) {
             return sourceOrder;
         }
 
-        return Comparator.<MethodDeclaration>comparingInt(method -> {
+        return Comparator.<Method>comparingInt(method -> {
             int index = methodOrder.indexOf(method);
             return index < 0 ? Integer.MAX_VALUE : index;
         }).thenComparing(sourceOrder);

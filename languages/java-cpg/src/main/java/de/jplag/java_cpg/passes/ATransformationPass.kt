@@ -8,6 +8,7 @@ import de.jplag.java_cpg.transformation.GraphTransformation.ExecutionPhase.OBLIG
 import de.jplag.java_cpg.transformation.matching.CpgIsomorphismDetector
 import de.jplag.java_cpg.transformation.matching.pattern.GraphPattern
 import de.jplag.java_cpg.transformation.matching.pattern.Match
+import de.jplag.java_cpg.transformation.operations.TransformationUtil
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -80,20 +81,18 @@ abstract class ATransformationPass(ctx: TranslationContext) : TranslationResultP
 
     override fun cleanup() {
         val dummy = mutationContext.dummyNeighbor
-        dummy.nextEOGEdges.removeIf { it.end == dummy }
-        dummy.prevEOGEdges.removeIf { it.start == dummy }
+        dummy.nextEOGEdges.filter { it.end === dummy }.forEach(TransformationUtil::removeEogEdge)
 
-        dummy.nextEOGEdges.map { it.end }.toList().forEach {
-            val successors = it.nextEOG.distinct()
-            val predecessors = it.prevEOG.distinct()
-            if (successors.size == 1 && successors[0] == dummy
-                && predecessors.size == 1 && predecessors[0] == dummy
-            ) {
-                logger.debug("The node %s got isolated and will likely be removed.".format(it))
-                dummy.nextEOGEdges.removeIf { e -> e.end == it }
-                dummy.prevEOGEdges.removeIf { e -> e.start == it }
+        dummy.nextEOGEdges.map { it.end }
+            .filter { node ->
+                node.nextEOGEdges.isNotEmpty() && node.nextEOGEdges.all { it.end === dummy }
+                        && node.prevEOGEdges.all { it.start === dummy }
             }
-        }
+            .forEach { node ->
+                logger.debug("The node %s got isolated and will likely be removed.".format(node))
+                dummy.nextEOGEdges.filter { it.end === node }.forEach(TransformationUtil::removeEogEdge)
+                dummy.prevEOGEdges.filter { it.start === node }.forEach(TransformationUtil::removeEogEdge)
+            }
     }
 
 }

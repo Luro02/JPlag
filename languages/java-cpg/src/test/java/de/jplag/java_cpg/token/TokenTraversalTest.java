@@ -16,6 +16,7 @@ import static de.jplag.java_cpg.token.CpgTokenType.FOR_BLOCK_END;
 import static de.jplag.java_cpg.token.CpgTokenType.FOR_STATEMENT;
 import static de.jplag.java_cpg.token.CpgTokenType.IF_BLOCK_BEGIN;
 import static de.jplag.java_cpg.token.CpgTokenType.IF_BLOCK_END;
+import static de.jplag.java_cpg.token.CpgTokenType.LAMBDA_EXPRESSION;
 import static de.jplag.java_cpg.token.CpgTokenType.METHOD_CALL;
 import static de.jplag.java_cpg.token.CpgTokenType.RETURN;
 import static de.jplag.java_cpg.token.CpgTokenType.SWITCH_BLOCK_END;
@@ -29,10 +30,12 @@ import static de.jplag.java_cpg.token.CpgTokenType.TRY_BLOCK_START;
 import static de.jplag.java_cpg.token.CpgTokenType.TRY_STATEMENT;
 import static de.jplag.java_cpg.token.CpgTokenType.VARIABLE_DECL;
 import static de.jplag.java_cpg.token.TokenTestSupport.parse;
+import static de.jplag.java_cpg.token.TokenTestSupport.parseWithTransformations;
 import static de.jplag.java_cpg.token.TokenTestSupport.sourceOf;
 import static de.jplag.java_cpg.token.TokenTestSupport.tokensInMethod;
 import static de.jplag.java_cpg.token.TokenTestSupport.types;
 import static de.jplag.java_cpg.token.TokenTestSupport.uniqueToken;
+import static de.jplag.java_cpg.transformation.TransformationRepository.inlineSingleUseVariable;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
@@ -118,6 +121,59 @@ class TokenTraversalTest {
         assertEquals(List.of(IF_BLOCK_BEGIN, METHOD_CALL, IF_BLOCK_END, METHOD_CALL), types(bodyAndFollowing));
         assertEquals("{", sourceOf(uniqueToken(tokens, IF_BLOCK_BEGIN)));
         assertEquals("}", sourceOf(uniqueToken(tokens, IF_BLOCK_END)));
+    }
+
+    @Test
+    void methodReferenceEmitsNoTokens() throws Exception {
+        var tokens = parse("MethodReferences.java", false);
+        var reference = tokensInMethod(tokens, "reference");
+
+        assertEquals(List.of(RETURN), types(reference));
+        int referenceLine = reference.getFirst().getStartLine() + 1;
+        assertFalse(tokens.stream().anyMatch(token -> token.getStartLine() == referenceLine));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"boundReference", "unboundReference", "constructorReference", "arrayConstructorReference", "receiverCallReference"})
+    void synthesizedMethodReferenceSubtreesEmitNoTokens(String method) throws Exception {
+        var tokens = tokensInMethod(parse("MethodReferences.java", false), method);
+
+        assertEquals(List.of(RETURN), types(tokens));
+    }
+
+    @Test
+    void methodReferenceInsideExplicitLambdaKeepsOnlyTheOuterLambdaToken() throws Exception {
+        var tokens = tokensInMethod(parse("MethodReferences.java", false), "nestedReference");
+
+        assertEquals(List.of(RETURN, LAMBDA_EXPRESSION), types(tokens));
+        assertEquals("() -> ", sourceOf(uniqueToken(tokens, LAMBDA_EXPRESSION)));
+    }
+
+    @Test
+    void methodReferenceStillEmitsNoTokensAfterInlining() throws Exception {
+        var before = tokensInMethod(parse("MethodReferences.java", false), "movedReference");
+        var after = tokensInMethod(parseWithTransformations("MethodReferences.java", true, inlineSingleUseVariable), "movedReference");
+
+        assertEquals(List.of(VARIABLE_DECL, RETURN), types(before));
+        assertEquals(List.of(RETURN), types(after));
+    }
+
+    @Test
+    void dfgSortingKeepsCallsOutsideMethodReferences() throws Exception {
+        var tokens = tokensInMethod(parseWithTransformations("MethodReferences.java", true), "sortedReferences");
+
+        assertEquals(List.of(VARIABLE_DECL, VARIABLE_DECL, METHOD_CALL, METHOD_CALL, METHOD_CALL), types(tokens));
+        assertEquals(List.of("applyAsInt", "applyAsInt", "println"),
+                tokens.stream().filter(token -> token.getType() == METHOD_CALL).map(TokenTestSupport::sourceOf).toList());
+    }
+
+    @Test
+    void explicitLambdaContainingDoubleColonKeepsItsHeaderAndCalls() throws Exception {
+        var tokens = tokensInMethod(parse("MethodReferences.java", false), "lambda");
+
+        assertEquals("value -> ", sourceOf(uniqueToken(tokens, LAMBDA_EXPRESSION)));
+        var calls = tokens.stream().filter(token -> token.getType() == METHOD_CALL).map(TokenTestSupport::sourceOf).toList();
+        assertEquals(List.of("length", "increment"), calls);
     }
 
     /**

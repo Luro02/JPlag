@@ -11,17 +11,17 @@ import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import de.fraunhofer.aisec.cpg.graph.AstNode;
 import de.fraunhofer.aisec.cpg.graph.Name;
-import de.fraunhofer.aisec.cpg.graph.Node;
 import de.fraunhofer.aisec.cpg.graph.declarations.Declaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.RecordDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnitDeclaration;
-import de.fraunhofer.aisec.cpg.graph.statements.CatchClause;
-import de.fraunhofer.aisec.cpg.graph.statements.ReturnStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.AssignExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Block;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.CallExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.LambdaExpression;
+import de.fraunhofer.aisec.cpg.graph.declarations.Record;
+import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit;
+import de.fraunhofer.aisec.cpg.graph.expressions.Assign;
+import de.fraunhofer.aisec.cpg.graph.expressions.Block;
+import de.fraunhofer.aisec.cpg.graph.expressions.Call;
+import de.fraunhofer.aisec.cpg.graph.expressions.CatchClause;
+import de.fraunhofer.aisec.cpg.graph.expressions.Lambda;
+import de.fraunhofer.aisec.cpg.graph.expressions.Return;
 import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation;
 import de.fraunhofer.aisec.cpg.sarif.Region;
 import de.jplag.Token;
@@ -41,18 +41,18 @@ public final class CpgToken extends Token {
     private final Name name;
 
     /**
-     * Adds a new {@link Token} for the given {@link TokenType} and {@link Node}.
+     * Adds a new {@link Token} for the given {@link TokenType} and {@link AstNode}.
      * @param type the {@link TokenType}
-     * @param node the represented {@link Node}
+     * @param node the represented {@link AstNode}
      * @param isEndToken true iff the token represents the end of a block
      * @param identity the detached correlation identity, if known
      * @return the token, or empty for an implicit declaration
      */
-    static Optional<CpgToken> fromNode(TokenType type, Node node, boolean isEndToken, String identity) {
+    static Optional<CpgToken> fromNode(TokenType type, AstNode node, boolean isEndToken, String identity) {
         return fromNode(type, node, isEndToken, identity, Function.identity());
     }
 
-    static Optional<CpgToken> fromNode(TokenType type, Node node, boolean isEndToken, String identity, Function<Path, Path> originalPath) {
+    static Optional<CpgToken> fromNode(TokenType type, AstNode node, boolean isEndToken, String identity, Function<Path, Path> originalPath) {
         logger.debug("{} / {}", type, node);
         PhysicalLocation location = node.getLocation();
 
@@ -126,14 +126,14 @@ public final class CpgToken extends Token {
         return MULTILINE_TOKEN_LENGTH;
     }
 
-    static CpgToken fileEnd(TranslationUnitDeclaration translationUnitDeclaration, Function<Path, Path> originalPath) {
-        var file = originalPath.apply(Path.of(translationUnitDeclaration.getName().toString()));
+    static CpgToken fileEnd(TranslationUnit translationUnitDeclaration, Function<Path, Path> originalPath) {
+        var file = originalPath.apply(TokenIdentityTracker.sourceFile(translationUnitDeclaration));
 
         return new CpgToken(FILE_END, file, new Region(-1, -1, -1, -1), -1, translationUnitDeclaration.getName(),
                 "%s:FILE_END".formatted(TokenIdentityTracker.sourceKey(file)));
     }
 
-    private static Region calculateNewRegion(Node node, PhysicalLocation location, Path file, boolean isEndToken, TokenType type) {
+    private static Region calculateNewRegion(AstNode node, PhysicalLocation location, Path file, boolean isEndToken, TokenType type) {
         Region region = location.getRegion();
 
         Region newRegion = switch (node) {
@@ -144,13 +144,13 @@ public final class CpgToken extends Token {
                     yield singleLetterRegion(region.startLine, region.startColumn);
                 }
             }
-            case CatchClause _,RecordDeclaration _ when isEndToken -> singleLetterRegion(region.getEndLine(), region.getEndColumn() - 1);
-            case LambdaExpression lambda -> lambdaSignatureRegion(lambda, location, file);
+            case CatchClause _,Record _ when isEndToken -> singleLetterRegion(region.getEndLine(), region.getEndColumn() - 1);
+            case Lambda lambda -> lambdaSignatureRegion(lambda, location, file);
             // Normalization can move the returned expression's start without changing the return keyword.
-            case ReturnStatement _ -> new Region(region.startLine, region.startColumn, region.startLine, region.startColumn + "return".length());
+            case Return _ -> new Region(region.startLine, region.startColumn, region.startLine, region.startColumn + "return".length());
             // The left-hand side starts at the assignment's start, leaving no usable prefix.
-            case AssignExpression _ -> region;
-            case CallExpression call -> {
+            case Assign _ -> region;
+            case Call call -> {
                 PhysicalLocation calleeLocation = call.getCallee() == null ? null : call.getCallee().getLocation();
                 yield locationContains(location, calleeLocation) ? calleeLocation.getRegion() : region;
             }
@@ -174,11 +174,11 @@ public final class CpgToken extends Token {
         return new Region(boundary.getEndLine(), boundary.getEndColumn(), outer.getEndLine(), outer.getEndColumn());
     }
 
-    private static Region regionOutsideChildren(Node node, PhysicalLocation location, boolean isEndToken) {
+    private static Region regionOutsideChildren(AstNode node, PhysicalLocation location, boolean isEndToken) {
         Comparator<Region> boundaryOrder = isEndToken ? Comparator.reverseOrder() : Comparator.naturalOrder();
 
         // Moved children retain their source locations, which must not define boundaries in another file.
-        Optional<Region> boundary = node.getAstChildren().stream().map(Node::getLocation)
+        Optional<Region> boundary = node.getAstChildren().stream().map(AstNode::getLocation)
                 .filter(childLocation -> locationContains(location, childLocation)).map(PhysicalLocation::getRegion)
                 // In combination with the isEndToken this will return max for end tokens, and min for start tokens
                 .min(boundaryOrder);
@@ -187,9 +187,9 @@ public final class CpgToken extends Token {
         return boundary.map(childRegion -> isEndToken ? suffixAfter(region, childRegion) : prefixUntil(region, childRegion)).orElse(region);
     }
 
-    private static Region lambdaSignatureRegion(LambdaExpression lambda, PhysicalLocation location, Path file) {
+    private static Region lambdaSignatureRegion(Lambda lambda, PhysicalLocation location, Path file) {
         // The synthetic function spans the whole lambda; its body marks the end of the signature.
-        Node body = lambda.getFunction() == null ? null : lambda.getFunction().getBody();
+        AstNode body = lambda.getFunction() == null ? null : lambda.getFunction().getBody();
 
         PhysicalLocation bodyLocation = body == null ? null : body.getLocation();
         if (!locationContains(location, bodyLocation)) {

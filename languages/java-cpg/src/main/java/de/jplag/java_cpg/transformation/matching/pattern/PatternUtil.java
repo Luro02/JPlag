@@ -1,23 +1,25 @@
 package de.jplag.java_cpg.transformation.matching.pattern;
 
 import java.lang.reflect.InvocationTargetException;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import de.fraunhofer.aisec.cpg.graph.Node;
 import de.fraunhofer.aisec.cpg.graph.declarations.Declaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.RecordDeclaration;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.CallExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Expression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Literal;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.MemberCallExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.MemberExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Reference;
+import de.fraunhofer.aisec.cpg.graph.declarations.Record;
+import de.fraunhofer.aisec.cpg.graph.expressions.Call;
+import de.fraunhofer.aisec.cpg.graph.expressions.Expression;
+import de.fraunhofer.aisec.cpg.graph.expressions.Literal;
+import de.fraunhofer.aisec.cpg.graph.expressions.MemberAccess;
+import de.fraunhofer.aisec.cpg.graph.expressions.MemberCall;
+import de.fraunhofer.aisec.cpg.graph.expressions.Reference;
 import de.jplag.java_cpg.transformation.TransformationException;
 import de.jplag.java_cpg.transformation.matching.edges.CpgAttributeEdge;
 import de.jplag.java_cpg.transformation.matching.edges.CpgEdge;
@@ -127,7 +129,7 @@ public class PatternUtil {
      * @param <P> The target attributes type
      * @return the predicate
      */
-    public static <T extends Node, P> Predicate<T> attributeContains(CpgAttributeEdge<T, List<P>> attributeEdge, P value) {
+    public static <T extends Node, P> Predicate<T> attributeContains(CpgAttributeEdge<T, ? extends Collection<P>> attributeEdge, P value) {
         return t -> attributeEdge.get(t).contains(value);
     }
 
@@ -194,11 +196,12 @@ public class PatternUtil {
     }
 
     /**
-     * Computes the list of {@link Node}s that may influence the given {@link Node}'s value.
+     * Computes the set of {@link Node}s that may influence the given {@link Node}'s value.
      * @param node the node
-     * @return the nodes with data flow dependencies towards the given node
+     * @return the nodes with data flow dependencies towards the given node, possibly an empty set; {@link Optional#empty()}
+     * if a dependency cannot be resolved
      */
-    public static Set<Node> dfgReferences(Node node) {
+    public static Optional<Set<Node>> dfgReferences(Node node) {
         LinkedList<Node> workList = new LinkedList<>(List.of(node));
         Set<Declaration> references = new HashSet<>();
         while (!workList.isEmpty()) {
@@ -211,17 +214,23 @@ public class PatternUtil {
                 case null -> {
                     // do nothing
                 }
-                case CallExpression call -> {
+                case Call call -> {
                     workList.addAll(call.getArguments());
-                    if (call instanceof MemberCallExpression memberCall) {
+                    if (call instanceof MemberCall memberCall) {
                         workList.add(memberCall.getBase());
                     }
                 }
-                case Reference ref -> references.add(ref.getRefersTo());
+                case Reference ref -> {
+                    Declaration declaration = ref.getRefersTo();
+                    if (declaration == null) {
+                        return Optional.empty();
+                    }
+                    references.add(declaration);
+                }
                 default -> workList.addAll(candidate.getPrevDFG());
             }
         }
-        return references.stream().flatMap(decl -> decl.getPrevDFG().stream()).collect(Collectors.toSet());
+        return Optional.of(references.stream().flatMap(decl -> decl.getPrevDFG().stream()).collect(Collectors.toSet()));
     }
 
     /**
@@ -238,12 +247,12 @@ public class PatternUtil {
      */
     public static Predicate<Expression> isFieldReference() {
         return expression -> {
-            if (!(expression instanceof MemberExpression fieldAccess)) {
+            if (!(expression instanceof MemberAccess fieldAccess)) {
                 return false;
             }
             if (!(fieldAccess.getBase() instanceof Reference thisOrClassReference))
                 return false;
-            return thisOrClassReference.getName().toString().equals("this") || thisOrClassReference.getRefersTo() instanceof RecordDeclaration;
+            return thisOrClassReference.getName().toString().equals("this") || thisOrClassReference.getRefersTo() instanceof Record;
         };
     }
 

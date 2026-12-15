@@ -7,7 +7,10 @@ import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 
+import de.fraunhofer.aisec.cpg.graph.AstNode;
 import de.fraunhofer.aisec.cpg.graph.Node;
+import de.fraunhofer.aisec.cpg.graph.edges.ast.AstEdge;
+import de.fraunhofer.aisec.cpg.graph.edges.collections.EdgeSingletonList;
 
 /**
  * This is a wrapper for a graph edge (with a 1:1 relation).
@@ -50,6 +53,28 @@ public class CpgEdge<T extends Node, R extends Node> extends AEdge<T, R> {
     public static <T extends Node, R extends Node> CpgEdge<T, R> listValued(Function<T, List<R>> getter, BiConsumer<T, List<R>> setter) {
         // used only for assignment left-hand sides and right-hand sides, where in Java only one value is allowed
         return new CpgEdge<>(node -> getter.apply(node).getFirst(), (node, value) -> setter.accept(node, List.of(value)));
+    }
+
+    static <T extends AstNode, R extends AstNode> CpgEdge<T, R> optionalAstSlot(Function<T, EdgeSingletonList<R, R, AstEdge<R>>> getSlot) {
+        return new CpgEdge<>(owner -> {
+            var current = getSlot.apply(owner).getElement();
+            return current == null ? null : current.getEnd();
+        }, (owner, child) -> {
+            var slot = getSlot.apply(owner);
+            if (child == null) {
+                // The tagged nullable property setter ignores null instead of removing the edge.
+                slot.clear();
+            } else {
+                var previous = slot.getElement();
+                slot.resetTo(child);
+                if (previous != null) {
+                    var replacement = slot.getElement();
+                    replacement.setName(previous.getName());
+                    replacement.setLabels(previous.getLabels());
+                    replacement.setIndex(previous.getIndex());
+                }
+            }
+        });
     }
 
     /**

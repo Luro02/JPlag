@@ -14,16 +14,18 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import de.fraunhofer.aisec.cpg.TranslationResult;
+import de.fraunhofer.aisec.cpg.graph.AstNode;
 import de.fraunhofer.aisec.cpg.graph.Name;
 import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.declarations.ConstructorDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.MethodDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.ParameterDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.RecordDeclaration;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.CallExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Expression;
+import de.fraunhofer.aisec.cpg.graph.declarations.Constructor;
+import de.fraunhofer.aisec.cpg.graph.declarations.Method;
+import de.fraunhofer.aisec.cpg.graph.declarations.Parameter;
+import de.fraunhofer.aisec.cpg.graph.declarations.Record;
+import de.fraunhofer.aisec.cpg.graph.expressions.Call;
+import de.fraunhofer.aisec.cpg.graph.expressions.Expression;
 import de.fraunhofer.aisec.cpg.graph.types.ObjectType;
 import de.fraunhofer.aisec.cpg.graph.types.ParameterizedType;
+import de.fraunhofer.aisec.cpg.graph.types.PointerType;
 import de.fraunhofer.aisec.cpg.graph.types.Type;
 import de.fraunhofer.aisec.cpg.graph.types.UnknownType;
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker;
@@ -35,7 +37,7 @@ public class MethodOrderStrategy {
     private static final Logger logger = LoggerFactory.getLogger(MethodOrderStrategy.class);
     private final NodeOrderStrategy nodeOrderStrategy;
     private int index;
-    private List<MethodDeclaration> allMethods;
+    private List<Method> allMethods;
 
     /**
      * Creates a new {@link MethodOrderStrategy}.
@@ -45,14 +47,14 @@ public class MethodOrderStrategy {
         this.nodeOrderStrategy = new NodeOrderStrategy();
     }
 
-    private static List<MethodDeclaration> getFunctionCandidates(MethodDeclaration methodDeclaration, CallExpression call) {
+    private static List<Method> getFunctionCandidates(Method methodDeclaration, Call call) {
 
-        RecordDeclaration recordDeclaration = methodDeclaration.getRecordDeclaration();
+        Record recordDeclaration = methodDeclaration.getRecordDeclaration();
         if (Objects.isNull(recordDeclaration)) {
             return List.of();
         }
-        List<MethodDeclaration> candidates;
-        if (methodDeclaration instanceof ConstructorDeclaration constructor) {
+        List<Method> candidates;
+        if (methodDeclaration instanceof Constructor constructor) {
             // CPG cannot handle super constructor calls at the moment
             // we have to find a candidate ourselves
             if (call.getCode() != null && call.getCode().startsWith("super")) {
@@ -65,22 +67,21 @@ public class MethodOrderStrategy {
             candidates = recordDeclaration.getMethods().stream().filter(m -> m.getName().equals(methodDeclaration.getName()))
                     .collect(Collectors.toCollection(ArrayList::new));
             // add overriding methods
-            List.copyOf(candidates).stream().map(MethodDeclaration::getOverriddenBy).flatMap(List::stream).map(MethodDeclaration.class::cast)
-                    .forEach(candidates::add);
+            List.copyOf(candidates).stream().map(Method::getOverriddenBy).flatMap(List::stream).map(Method.class::cast).forEach(candidates::add);
         }
 
         return candidates.stream().filter(m -> m.getLocation() != null).filter(m -> m.getBody() != null).filter(m -> hasSignature(m, call)).toList();
     }
 
-    private static boolean hasSignature(MethodDeclaration m, CallExpression call) {
+    private static boolean hasSignature(Method m, Call call) {
         List<Expression> arguments = call.getArguments();
-        List<ParameterDeclaration> parameters = m.getParameters();
+        List<Parameter> parameters = m.getParameters();
 
         if (arguments.size() < parameters.size())
             return false;
         for (int i = 0; i < parameters.size(); i++) {
             Expression argument = arguments.get(i);
-            ParameterDeclaration parameter = parameters.get(i);
+            Parameter parameter = parameters.get(i);
 
             Type argumentType = argument.getType();
             Type parameterType = parameter.getType();
@@ -94,23 +95,39 @@ public class MethodOrderStrategy {
     }
 
     private static boolean isTypeCompatible(Type type, Type target) {
-        if (type.isSimilar(target))
+        if (isSimilar(type, target))
             return true;
         if (!(type instanceof ObjectType oType && target instanceof ObjectType oTarget && oType.getRecordDeclaration() != null
                 && oTarget.getRecordDeclaration() != null))
             return false;
 
+        // Names without a package, such as type parameters, default-package classes and unresolved types, match any type as an
+        // approximation. Primitive names also lack a package, but they take this shortcut only against another primitive.
+        // Otherwise
+        // an int would match List whenever CPG infers a record for List, which CPG 11 does far more often than 8.3.0.
         Name typeName = oType.getName();
-        if (typeName.toString().equals("java.lang.Object") || typeName.getParent() == null)
+        if (typeName.toString().equals("java.lang.Object") || (typeName.getParent() == null && (!oType.isPrimitive() || oTarget.isPrimitive())))
             return true;
         Name targetName = oTarget.getName();
-        if (targetName.toString().equals("java.lang.Object") || targetName.getParent() == null)
+        if (targetName.toString().equals("java.lang.Object") || (targetName.getParent() == null && (!oTarget.isPrimitive() || oType.isPrimitive())))
             return true;
 
         List<Type> superTypes = oType.getRecordDeclaration().getSuperTypes();
         List<Type> superTargets = oTarget.getRecordDeclaration().getSuperTypes();
 
         return superTypes.stream().anyMatch(t -> isTypeCompatible(t, target)) || superTargets.stream().anyMatch(t -> isTypeCompatible(type, t));
+    }
+
+    private static boolean isSimilar(Type type, Type target) {
+        // CPG 8.3.0 PointerType.kt:109–115 checks against the target's root before allowing even equal pointers.
+        if (type instanceof PointerType pointer
+                && (!(target instanceof PointerType targetPointer) || pointer.getReferenceDepth() != targetPointer.getReferenceDepth()
+                        || !isSimilar(pointer.getElementType(), targetPointer.getRoot()))) {
+            return false;
+        }
+
+        // CPG 8.3.0 Type.kt:186–190 accepts equal root names even when the types are not equal.
+        return type.equals(target) || (target != null && type.getRoot().getName().equals(target.getRoot().getName()));
     }
 
     private static boolean isGeneric(Type type) {
@@ -129,7 +146,7 @@ public class MethodOrderStrategy {
         if (isTypeArgument)
             return true;
 
-        RecordDeclaration recordDeclaration = objectType.getRecordDeclaration();
+        Record recordDeclaration = objectType.getRecordDeclaration();
         if (Objects.isNull(recordDeclaration))
             return false;
         String code = recordDeclaration.getCode();
@@ -144,33 +161,33 @@ public class MethodOrderStrategy {
         return firstLine.contains("<");
     }
 
-    private static List<MethodDeclaration> getSuperConstructorCandidates(MethodDeclaration methodDeclaration, CallExpression call) {
-        RecordDeclaration recordDeclaration = methodDeclaration.getRecordDeclaration();
+    private static List<Method> getSuperConstructorCandidates(Method methodDeclaration, Call call) {
+        Record recordDeclaration = methodDeclaration.getRecordDeclaration();
         if (recordDeclaration == null)
             return List.of();
 
-        List<RecordDeclaration> superClassDeclarations = new ArrayList<>();
+        List<Record> superClassDeclarations = new ArrayList<>();
         superClassDeclarations.add(recordDeclaration);
         do {
-            RecordDeclaration superClassDeclaration = superClassDeclarations.removeFirst();
-            List<MethodDeclaration> candidates = superClassDeclaration.getConstructors().stream()
+            Record superClassDeclaration = superClassDeclarations.removeFirst();
+            List<Method> candidates = superClassDeclaration.getConstructors().stream()
                     .filter(constructor -> isImplicitStandardConstructor(constructor) || constructor.getLocation() != null)
-                    .filter(constructor -> hasSignature(constructor, call)).map(MethodDeclaration.class::cast).toList();
+                    .filter(constructor -> hasSignature(constructor, call)).map(Method.class::cast).toList();
             if (!candidates.isEmpty()) {
                 return candidates;
             }
-            Set<RecordDeclaration> superTypes = superClassDeclaration.getSuperTypeDeclarations();
+            Set<Record> superTypes = superClassDeclaration.getSuperTypeDeclarations();
             superClassDeclarations.addAll(superTypes);
         } while (!superClassDeclarations.isEmpty());
         return List.of();
     }
 
-    private static boolean isImplicitStandardConstructor(ConstructorDeclaration constructor) {
+    private static boolean isImplicitStandardConstructor(Constructor constructor) {
         return constructor.getParameters().isEmpty() && constructor.getLocation() == null;
     }
 
-    private void handleNode(Node node, List<MethodDeclaration> callGraphIndex, List<MethodDeclaration> newFunctions) {
-        if (!(node instanceof CallExpression call) || call.getName().toString().startsWith("java")) {
+    private void handleNode(Node node, List<Method> callGraphIndex, List<Method> newFunctions) {
+        if (!(node instanceof Call call) || call.getName().toString().startsWith("java")) {
             return;
         }
 
@@ -178,9 +195,9 @@ public class MethodOrderStrategy {
          * Due to the DeclarationHandler/ExpressionHandler and JavaParser not delivering all necessary information, we may need
          * to reconstruct which methods are being referred to here.
          */
-        List<MethodDeclaration> invokes = getFunctionCandidatesByName(call);
+        List<Method> invokes = getFunctionCandidatesByName(call);
 
-        List<MethodDeclaration> candidates = invokes.stream().flatMap(it -> getFunctionCandidates(it, call).stream()).toList();
+        List<Method> candidates = invokes.stream().flatMap(it -> getFunctionCandidates(it, call).stream()).toList();
         if (candidates.isEmpty()) {
             // calls to supertype methods for custom implementations of Java API classes will not be found – that's fine.
             logger.warn("No candidate for {}", call);
@@ -193,32 +210,30 @@ public class MethodOrderStrategy {
 
     }
 
-    private List<MethodDeclaration> getFunctionCandidatesByName(CallExpression call) {
+    private List<Method> getFunctionCandidatesByName(Call call) {
         if (Objects.isNull(call.getCallee())) {
             return List.of();
         }
         String methodName = call.getCallee().getName().getLocalName();
 
-        List<MethodDeclaration> candidatesWithSameName = allMethods.stream().filter(method -> method.getName().getLocalName().equals(methodName))
-                .toList();
+        List<Method> candidatesWithSameName = allMethods.stream().filter(method -> method.getName().getLocalName().equals(methodName)).toList();
         return candidatesWithSameName.stream().filter(method -> hasSignature(method, call)).toList();
     }
 
-    List<MethodDeclaration> setupMethodCallGraphOrder(TranslationResult result) {
-        List<Node> astChildren = SubgraphWalker.INSTANCE.flattenAST(result);
-        List<MethodDeclaration> methods = astChildren.stream().filter(MethodDeclaration.class::isInstance).map(MethodDeclaration.class::cast)
-                .toList();
+    List<Method> setupMethodCallGraphOrder(TranslationResult result) {
+        List<AstNode> astChildren = SubgraphWalker.INSTANCE.flattenAST(result, node -> false);
+        List<Method> methods = astChildren.stream().filter(Method.class::isInstance).map(Method.class::cast).toList();
         this.allMethods = methods;
 
-        List<MethodDeclaration> mainMethods = methods.stream().filter(NodeOrderStrategy::isMainMethod).toList();
-        List<List<MethodDeclaration>> indices = new ArrayList<>();
+        List<Method> mainMethods = methods.stream().filter(NodeOrderStrategy::isMainMethod).toList();
+        List<List<Method>> indices = new ArrayList<>();
         mainMethods.forEach(mainMethod -> {
-            List<MethodDeclaration> functionIndex = traverseCallGraph(mainMethod);
+            List<Method> functionIndex = traverseCallGraph(mainMethod);
             indices.add(functionIndex);
         });
-        Optional<List<MethodDeclaration>> maybeLargestIndex = indices.stream().max(Comparator.comparing(List::size));
+        Optional<List<Method>> maybeLargestIndex = indices.stream().max(Comparator.comparing(List::size));
         if (maybeLargestIndex.isPresent()) {
-            List<MethodDeclaration> largestIndex = maybeLargestIndex.get();
+            List<Method> largestIndex = maybeLargestIndex.get();
             allMethods.stream().filter(m -> !largestIndex.contains(m)).filter(m -> m.getLocation() != null)
                     .sorted(Comparator.comparing(m -> m.getLocation().getRegion())).forEach(largestIndex::add);
             return largestIndex;
@@ -226,14 +241,14 @@ public class MethodOrderStrategy {
         return allMethods;
     }
 
-    private List<MethodDeclaration> traverseCallGraph(MethodDeclaration mainMethod) {
-        List<MethodDeclaration> callGraphIndex = new ArrayList<>();
+    private List<Method> traverseCallGraph(Method mainMethod) {
+        List<Method> callGraphIndex = new ArrayList<>();
         callGraphIndex.add(mainMethod);
 
         index = 0;
-        List<MethodDeclaration> newFunctions = new ArrayList<>();
+        List<Method> newFunctions = new ArrayList<>();
         while (index < callGraphIndex.size()) {
-            MethodDeclaration next = callGraphIndex.get(index++);
+            Method next = callGraphIndex.get(index++);
             nodeOrderStrategy.walk(next, node -> handleNode(node, callGraphIndex, newFunctions), node -> {
             });
             callGraphIndex.removeAll(newFunctions);

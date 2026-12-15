@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import de.fraunhofer.aisec.cpg.TranslationContext;
+import de.fraunhofer.aisec.cpg.graph.AstNode;
 import de.fraunhofer.aisec.cpg.graph.Node;
 import de.jplag.java_cpg.transformation.Casting;
 import de.jplag.java_cpg.transformation.matching.edges.AnyOfNEdge;
@@ -57,7 +58,7 @@ public final class ReplaceOperation<T extends Node, R extends Node> extends Grap
             // This rejects ambiguous exit mappings before the AST is modified. This would be used in the code that transfers the
             // eog
             // but at that time, the changes can not be undone.
-            TransformationUtil.checkReplacementExits(oldTarget, newTarget, mutationContext);
+            TransformationUtil.checkReplacementExits((AstNode) oldTarget, (AstNode) newTarget, mutationContext);
         }
 
         logger.debug("Replace {} by {}", oldTarget, newTarget);
@@ -66,15 +67,18 @@ public final class ReplaceOperation<T extends Node, R extends Node> extends Grap
         }
         edge.setter().accept(parent, newTarget);
         if (edge.isAst()) {
-            TransformationUtil.moveToParentScope(ctx, parent, newTarget);
+            if (parent instanceof AstNode owner) {
+                RemoveOperation.clearDetachedParent(owner, oldTarget);
+            }
+            TransformationUtil.moveToParentScope(ctx, parent, (AstNode) newTarget);
         }
 
         if (!disconnectEog) {
             return;
         }
 
-        TransformationUtil.transferEogPredecessor(oldTarget, newTarget, mutationContext);
-        TransformationUtil.transferEogSuccessor(oldTarget, newTarget, mutationContext);
+        TransformationUtil.transferEogPredecessor((AstNode) oldTarget, (AstNode) newTarget, mutationContext);
+        TransformationUtil.transferEogSuccessor((AstNode) oldTarget, (AstNode) newTarget, mutationContext);
     }
 
     @Override

@@ -3,27 +3,33 @@ package de.jplag.java_cpg.transformation.operations;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import de.fraunhofer.aisec.cpg.TranslationContext;
+import de.fraunhofer.aisec.cpg.graph.AstNode;
 import de.fraunhofer.aisec.cpg.graph.Node;
 import de.fraunhofer.aisec.cpg.graph.declarations.Declaration;
-import de.fraunhofer.aisec.cpg.graph.edge.Properties;
-import de.fraunhofer.aisec.cpg.graph.edge.PropertyEdge;
+import de.fraunhofer.aisec.cpg.graph.edges.flows.EvaluationOrder;
+import de.fraunhofer.aisec.cpg.graph.expressions.Block;
+import de.fraunhofer.aisec.cpg.graph.expressions.Break;
+import de.fraunhofer.aisec.cpg.graph.expressions.Continue;
+import de.fraunhofer.aisec.cpg.graph.expressions.Goto;
+import de.fraunhofer.aisec.cpg.graph.expressions.Return;
+import de.fraunhofer.aisec.cpg.graph.expressions.Throw;
 import de.fraunhofer.aisec.cpg.graph.scopes.Scope;
-import de.fraunhofer.aisec.cpg.graph.statements.BreakStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.ContinueStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.GotoStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.ReturnStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Block;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.UnaryOperator;
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker;
 import de.jplag.java_cpg.transformation.GraphTransformation;
 import de.jplag.java_cpg.transformation.TransformationException;
@@ -34,12 +40,13 @@ import de.jplag.java_cpg.transformation.TransformationException;
 public final class TransformationUtil {
 
     private static final Logger logger = LoggerFactory.getLogger(TransformationUtil.class);
+    private static final int EOG_APPEND = -1;
 
     private TransformationUtil() {
         /* should not be instantiated */
     }
 
-    static void moveToParentScope(TranslationContext ctx, Node parent, Node child) {
+    static void moveToParentScope(TranslationContext ctx, Node parent, AstNode child) {
         Scope parentScope = Objects.requireNonNullElse(ctx.getScopeManager().lookupScope(parent), parent.getScope());
         Scope previousScope = child.getScope();
         if (previousScope == parentScope) {
@@ -47,7 +54,7 @@ public final class TransformationUtil {
         }
 
         // Nested scopes must keep their own bindings, only nodes sharing the moved root's enclosing scope should move.
-        for (Node node : SubgraphWalker.INSTANCE.flattenAST(child)) {
+        for (AstNode node : SubgraphWalker.INSTANCE.flattenAST(child, ignored -> false)) {
             if (node.getScope() != previousScope) {
                 continue;
             }
@@ -55,7 +62,7 @@ public final class TransformationUtil {
             if (node instanceof Declaration declaration && previousScope != null) {
                 List<Declaration> declarations = previousScope.getSymbols().get(declaration.getSymbol());
                 if (declarations != null && declarations.removeIf(candidate -> candidate == declaration)) {
-                    parentScope.addSymbol(declaration.getSymbol(), declaration);
+                    parentScope.addSymbol(ctx, declaration.getSymbol(), declaration);
                 }
             }
             node.setScope(parentScope);
@@ -83,7 +90,7 @@ public final class TransformationUtil {
      * @param astRoot the root of the sub-AST
      * @return the EOG {@link SubgraphWalker.Border} of the AST
      */
-    public static SubgraphWalker.Border getEogBorders(Node astRoot) {
+    public static SubgraphWalker.Border getEogBorders(AstNode astRoot) {
         SubgraphWalker.Border result;
         if (astRoot instanceof Block block && !block.getStatements().isEmpty() && block.getNextEOG().isEmpty() && block.getPrevEOG().isEmpty()) {
             result = new SubgraphWalker.Border();
@@ -92,14 +99,13 @@ public final class TransformationUtil {
             SubgraphWalker.Border lastStatementBorder = getEogBorders(block.get(block.getStatements().size() - 1));
             result.setExits(lastStatementBorder.getExits());
         } else {
-            result = SubgraphWalker.INSTANCE.getEOGPathEdges(astRoot);
+            result = getEogPathBorder(astRoot);
             if (result.getEntries().isEmpty()) {
-                List<Node> entries = worklist(List.of(astRoot), Node::getPrevEOG);
-                result.setEntries(entries);
+                // With no boundary in this direction, the worklist cannot leave the flattened AST.
+                result.getEntries().addAll(worklist(List.<Node>of(astRoot), Node::getPrevEOG).stream().map(AstNode.class::cast).toList());
             }
             if (result.getExits().isEmpty()) {
-                List<Node> exits = worklist(List.of(astRoot), Node::getNextEOG);
-                result.setExits(exits);
+                result.getExits().addAll(worklist(List.<Node>of(astRoot), Node::getNextEOG).stream().map(AstNode.class::cast).toList());
             }
 
         }
@@ -107,6 +113,31 @@ public final class TransformationUtil {
         checkBorder(astRoot, result);
 
         return result;
+    }
+
+    /**
+     * Finds the nodes of a sub-AST at which the EOG enters it from outside or leaves it.
+     * <p>
+     * CPG's {@code SubgraphWalker.getEOGPathEdges} computes the same border but tests membership with {@code equals}.
+     * Distinct nodes can be equal, for example two blocks with the same source location after a loop conversion, so a
+     * neighbor outside the subtree could count as inside and its border would be missed. This version compares nodes by
+     * identity.
+     * @param astRoot the root of the sub-AST
+     * @return the nodes with an incoming EOG edge from outside the sub-AST as entries, and those with an outgoing edge to
+     * outside as exits
+     */
+    private static SubgraphWalker.Border getEogPathBorder(AstNode astRoot) {
+        List<AstNode> eogNodes = SubgraphWalker.INSTANCE.flattenAST(astRoot, node -> false).stream()
+                .filter(node -> !node.getPrevEOG().isEmpty() || !node.getNextEOG().isEmpty()).toList();
+        Set<Node> inside = Collections.newSetFromMap(new IdentityHashMap<>());
+        inside.addAll(eogNodes);
+
+        var border = new SubgraphWalker.Border();
+        border.setEntries(eogNodes.stream().filter(node -> node.getPrevEOG().stream().anyMatch(previous -> !inside.contains(previous)))
+                .collect(Collectors.toCollection(ArrayList::new)));
+        border.setExits(eogNodes.stream().filter(node -> node.getNextEOG().stream().anyMatch(next -> !inside.contains(next)))
+                .collect(Collectors.toCollection(ArrayList::new)));
+        return border;
     }
 
     private static void checkBorder(Node astRoot, SubgraphWalker.Border result) {
@@ -117,8 +148,8 @@ public final class TransformationUtil {
         }
     }
 
-    static void checkReplacementExits(Node original, Node replacement, GraphMutationContext mutationContext) {
-        List<Node> exits = getEogBorders(replacement).getExits();
+    static void checkReplacementExits(AstNode original, AstNode replacement, GraphMutationContext mutationContext) {
+        List<AstNode> exits = getEogBorders(replacement).getExits();
         // Distinct replacement exits need a mapping; broadcasting would invent paths between branches.
         if (exits.size() > 1 && getExitEdges(original, getEogBorders(original).getExits()).stream()
                 .filter(edge -> edge.getEnd() != mutationContext.getDummyNeighbor())
@@ -127,9 +158,9 @@ public final class TransformationUtil {
         }
     }
 
-    static void transferEogSuccessor(Node original, Node replacement, GraphMutationContext mutationContext) {
+    static void transferEogSuccessor(AstNode original, AstNode replacement, GraphMutationContext mutationContext) {
         checkReplacementExits(original, replacement, mutationContext);
-        List<Node> replacementExits = getEogBorders(replacement).getExits();
+        List<AstNode> replacementExits = getEogBorders(replacement).getExits();
 
         List<DetachedEdge> outgoing = disconnectSuccessors(original, getEogBorders(original).getExits(), mutationContext);
         disconnectSuccessors(replacement, replacementExits, mutationContext);
@@ -142,7 +173,7 @@ public final class TransformationUtil {
         }
 
         for (DetachedEdge edge : outgoing) {
-            PropertyEdge<Node> connection = edge.original();
+            EvaluationOrder connection = edge.boundary();
             if (replacementExits.size() == 1) {
                 connection.setStart(replacementExits.getFirst());
             }
@@ -151,7 +182,7 @@ public final class TransformationUtil {
 
     }
 
-    static void transferEogPredecessor(Node original, Node replacement, GraphMutationContext mutationContext) {
+    static void transferEogPredecessor(AstNode original, AstNode replacement, GraphMutationContext mutationContext) {
         Node originalEntry = getEntry(original);
         Node replacementEntry = getEntry(replacement);
         // A moved node must be replaced at its current location, not at a saved earlier boundary.
@@ -170,44 +201,75 @@ public final class TransformationUtil {
      * Changes an EOG edge's target while maintaining reciprocal adjacency.
      * @param edge the attached EOG edge
      * @param target the new target
+     * @throws TransformationException if the original edge is not uniquely attached at both endpoints
      */
-    public static void retargetEogEdge(PropertyEdge<Node> edge, Node target) {
-        edge.getEnd().getPrevEOGEdges().removeIf(candidate -> candidate == edge);
+    public static void retargetEogEdge(EvaluationOrder edge, Node target) {
+        if (edge.getEnd() == target) {
+            return;
+        }
+
+        int outgoingPosition = identityPosition(edge.getStart().getNextEOGEdges(), edge);
+        if (outgoingPosition == EOG_APPEND) {
+            throw new TransformationException("Cannot retarget a detached EOG edge");
+        }
+        removeEogEdge(edge);
         edge.setEnd(target);
-        target.addPrevEOG(edge);
+        attachEogEdge(edge, outgoingPosition, EOG_APPEND);
     }
 
-    private static List<DetachedEdge> disconnectSuccessors(Node node, Collection<? extends Node> exits, GraphMutationContext mutationContext) {
+    /**
+     * Changes an attached EOG edge's source without changing its position among the target's incoming edges.
+     * @param edge the attached EOG edge
+     * @param source the new source
+     * @throws TransformationException if the original edge is not uniquely attached at both endpoints
+     */
+    public static void retargetEogStart(EvaluationOrder edge, Node source) {
+        if (edge.getStart() == source) {
+            return;
+        }
+
+        int incomingPosition = identityPosition(edge.getEnd().getPrevEOGEdges(), edge);
+        if (incomingPosition == EOG_APPEND) {
+            throw new TransformationException("Cannot retarget a detached EOG edge");
+        }
+        removeEogEdge(edge);
+        edge.setStart(source);
+        attachEogEdge(edge, EOG_APPEND, incomingPosition);
+    }
+
+    private static List<DetachedEdge> disconnectSuccessors(AstNode node, Collection<? extends Node> exits, GraphMutationContext mutationContext) {
         // Each operation captures its current boundary; replaying saved edges can reconnect an earlier location.
         return detachEdges(getExitEdges(node, exits), mutationContext);
     }
 
-    /* package-private */ static List<DetachedEdge> disconnectPredecessors(Node node, Node entry, GraphMutationContext mutationContext) {
+    /* package-private */ static List<DetachedEdge> disconnectPredecessors(AstNode node, Node entry, GraphMutationContext mutationContext) {
         return detachEdges(getEntryEdges(node, entry), mutationContext);
     }
 
-    private static List<DetachedEdge> detachEdges(Collection<? extends PropertyEdge<Node>> edges, GraphMutationContext mutationContext) {
+    private static List<DetachedEdge> detachEdges(Collection<EvaluationOrder> edges, GraphMutationContext mutationContext) {
         var dummy = mutationContext.getDummyNeighbor();
         return edges.stream().filter(edge -> edge.getStart() != dummy && edge.getEnd() != dummy)
                 .map(edge -> DetachedEdge.detach(edge, mutationContext)).toList();
     }
 
-    private record DetachedEdge(PropertyEdge<Node> original, PropertyEdge<Node> outgoing, PropertyEdge<Node> incoming) {
-        private static DetachedEdge detach(PropertyEdge<Node> edge, GraphMutationContext mutationContext) {
-            var dummy = mutationContext.getDummyNeighbor();
-            PropertyEdge<Node> original = new PropertyEdge<>(edge);
-            Node successor = edge.getEnd();
-            PropertyEdge<Node> incoming = new PropertyEdge<>(edge);
+    private record DetachedEdge(EvaluationOrder boundary, EvaluationOrder outgoing, EvaluationOrder incoming) {
+        private static DetachedEdge detach(EvaluationOrder edge, GraphMutationContext mutationContext) {
+            Node dummy = mutationContext.getDummyNeighbor();
+            Node target = edge.getEnd();
+            int outgoingPosition = identityPosition(edge.getStart().getNextEOGEdges(), edge);
+            int incomingPosition = identityPosition(target.getPrevEOGEdges(), edge);
+            EvaluationOrder boundary = copyEogEdge(edge);
 
+            removeEogEdge(edge);
             edge.setEnd(dummy);
-            mutationContext.registerIncomingEdge(edge);
-
+            EvaluationOrder incoming = copyEogEdge(boundary);
             incoming.setStart(dummy);
-            mutationContext.registerOutgoingEdge(incoming);
-            // Fan-out edges belong to different incoming lists; preserve the other join predecessors.
-            int index = successor.getPrevEOGEdges().indexOf(edge);
-            successor.getPrevEOGEdges().set(index, incoming);
-            return new DetachedEdge(original, edge, incoming);
+
+            // Each real endpoint keeps its own traversal order; the dummy's order is independent.
+            attachEogEdge(edge, outgoingPosition, EOG_APPEND);
+            attachEogEdge(incoming, EOG_APPEND, incomingPosition);
+            mutationContext.rememberDetachedIncomingHalf(edge, incoming);
+            return new DetachedEdge(boundary, edge, incoming);
         }
 
         private void clear(GraphMutationContext mutationContext) {
@@ -228,30 +290,17 @@ public final class TransformationUtil {
         var dummy = mutationContext.getDummyNeighbor();
 
         // A moved subtree is reattached here; keep the opposite halves for its old context's reconnection.
-        for (PropertyEdge<Node> edge : List.copyOf(node.getPrevEOGEdges())) {
+        for (EvaluationOrder edge : List.copyOf(node.getPrevEOGEdges())) {
             if (edge.getStart() == dummy) {
                 removeEogEdge(edge);
             }
         }
 
-        for (PropertyEdge<Node> edge : List.copyOf(node.getNextEOGEdges())) {
+        for (EvaluationOrder edge : List.copyOf(node.getNextEOGEdges())) {
             if (edge.getEnd() == dummy) {
                 removeEogEdge(edge);
             }
         }
-    }
-
-    private static PropertyEdge<Node> combineEogEdges(PropertyEdge<Node> incoming, PropertyEdge<Node> outgoing) {
-        PropertyEdge<Node> connection = new PropertyEdge<>(incoming);
-        connection.setEnd(outgoing.getEnd());
-
-        Object incomingUnreachable = incoming.getProperty(Properties.UNREACHABLE);
-        Object outgoingUnreachable = outgoing.getProperty(Properties.UNREACHABLE);
-        if (incomingUnreachable != null || outgoingUnreachable != null) {
-            connection.addProperty(Properties.UNREACHABLE, Boolean.TRUE.equals(incomingUnreachable) || Boolean.TRUE.equals(outgoingUnreachable));
-        }
-
-        return connection;
     }
 
     /**
@@ -260,7 +309,7 @@ public final class TransformationUtil {
      * @param node the subtree to remove from the evaluation flow
      * @param mutationContext graph mutation state owned by this translation
      */
-    static void removeFromEog(Node node, GraphMutationContext mutationContext) {
+    static void removeFromEog(AstNode node, GraphMutationContext mutationContext) {
         // First detach the incoming and outgoing edges for the node:
         List<DetachedEdge> incoming = disconnectPredecessors(node, getEntry(node), mutationContext);
         List<DetachedEdge> outgoing = disconnectSuccessors(node, getEogBorders(node).getExits(), mutationContext);
@@ -268,7 +317,9 @@ public final class TransformationUtil {
         // Combine every incoming edge with every outgoing edge to form new edges:
         for (DetachedEdge incomingEdge : incoming) {
             for (DetachedEdge outgoingEdge : outgoing) {
-                PropertyEdge<Node> connection = combineEogEdges(incomingEdge.original(), outgoingEdge.original());
+                EvaluationOrder connection = copyEogEdge(incomingEdge.boundary());
+                connection.setEnd(outgoingEdge.boundary().getEnd());
+                connection.setUnreachable(connection.getUnreachable() || outgoingEdge.boundary().getUnreachable());
                 connectEogEdge(connection, mutationContext);
             }
         }
@@ -287,7 +338,7 @@ public final class TransformationUtil {
      * @param node the node
      * @return the EOG entry node
      */
-    public static Node getEntry(Node node) {
+    public static AstNode getEntry(AstNode node) {
         return getEogBorders(node).getEntries().getFirst();
     }
 
@@ -298,9 +349,9 @@ public final class TransformationUtil {
      * @return the entry edges
      */
     @NotNull
-    public static List<PropertyEdge<Node>> getEntryEdges(Node astParent, Node entry) {
-        List<Node> astNodes = SubgraphWalker.INSTANCE.flattenAST(astParent);
-        return entry.getPrevEOGEdges().stream().filter(edge -> !astNodes.contains(edge.getStart())).toList();
+    public static List<EvaluationOrder> getEntryEdges(AstNode astParent, Node entry) {
+        List<AstNode> astNodes = SubgraphWalker.INSTANCE.flattenAST(astParent, ignored -> false);
+        return entry.getPrevEOGEdges().stream().filter(edge -> astNodes.stream().noneMatch(node -> node == edge.getStart())).toList();
     }
 
     /**
@@ -310,25 +361,17 @@ public final class TransformationUtil {
      * @return the exit edges
      */
     @NotNull
-    public static List<PropertyEdge<Node>> getExitEdges(Node astParent, Collection<? extends Node> exits) {
-        List<Node> astNodes = SubgraphWalker.INSTANCE.flattenAST(astParent);
-        return exits.stream().flatMap(exit -> exit.getNextEOGEdges().stream())
-                .filter(edge -> !astNodes.contains(edge.getEnd()) || astParent instanceof Block && edge.getEnd() == astParent).toList();
+    public static List<EvaluationOrder> getExitEdges(AstNode astParent, Collection<? extends Node> exits) {
+        List<AstNode> astNodes = SubgraphWalker.INSTANCE.flattenAST(astParent, ignored -> false);
+        return exits.stream().flatMap(exit -> exit.getNextEOGEdges().stream()).filter(
+                edge -> astParent instanceof Block && edge.getEnd() == astParent || astNodes.stream().noneMatch(node -> node == edge.getEnd()))
+                .toList();
 
     }
 
-    /**
-     * Checks whether a node represents a throw, which CPG models as a unary operator.
-     * @param node the node to check
-     * @return whether the node is a throw
-     */
-    public static boolean isThrow(Node node) {
-        return node instanceof UnaryOperator unaryOperator && "throw".equals(unaryOperator.getOperatorCode());
-    }
-
-    private static List<Node> normalExits(Node node) {
-        return getEogBorders(node).getExits().stream().filter(exit -> !(exit instanceof ReturnStatement || exit instanceof BreakStatement
-                || exit instanceof ContinueStatement || exit instanceof GotoStatement || isThrow(exit))).toList();
+    private static List<AstNode> normalExits(AstNode node) {
+        return getEogBorders(node).getExits().stream().filter(exit -> !(exit instanceof Return || exit instanceof Break || exit instanceof Continue
+                || exit instanceof Goto || exit instanceof Throw)).toList();
     }
 
     /**
@@ -337,9 +380,9 @@ public final class TransformationUtil {
      * @param newSuccessor the new successor node
      * @param mutationContext graph mutation state owned by this translation
      */
-    public static void insertBefore(Node target, Node newSuccessor, GraphMutationContext mutationContext) {
+    public static void insertBefore(AstNode target, AstNode newSuccessor, GraphMutationContext mutationContext) {
         Node entry = getEntry(target);
-        List<Node> exits = normalExits(target);
+        List<AstNode> exits = normalExits(target);
         // Detach the node from its current location
         detachSubtree(target, entry, exits, mutationContext);
 
@@ -356,13 +399,13 @@ public final class TransformationUtil {
      * @param newPredecessor the new predecessor node
      * @param mutationContext graph mutation state owned by this translation
      */
-    public static void insertAfter(Node target, Node newPredecessor, GraphMutationContext mutationContext) {
+    public static void insertAfter(AstNode target, AstNode newPredecessor, GraphMutationContext mutationContext) {
         Node successor = getCommonSuccessor(newPredecessor, mutationContext);
         Node entry = getEntry(target);
         if (successor == entry) {
             return;
         }
-        List<Node> exits = normalExits(target);
+        List<AstNode> exits = normalExits(target);
 
         // Detach the node from its current location
         detachSubtree(target, entry, exits, mutationContext);
@@ -373,7 +416,7 @@ public final class TransformationUtil {
         connectInsertion(entry, exits, outgoing, successor, mutationContext);
     }
 
-    private static void detachSubtree(Node target, Node entry, Collection<? extends Node> exits, GraphMutationContext mutationContext) {
+    private static void detachSubtree(AstNode target, Node entry, Collection<? extends Node> exits, GraphMutationContext mutationContext) {
         disconnectPredecessors(target, entry, mutationContext);
         disconnectSuccessors(target, exits, mutationContext);
     }
@@ -389,14 +432,16 @@ public final class TransformationUtil {
     private static void connectInsertion(Node entry, List<? extends Node> exits, List<DetachedEdge> boundary, Node successor,
             GraphMutationContext mutationContext) {
         for (DetachedEdge detached : boundary) {
-            PropertyEdge<Node> connection = new PropertyEdge<>(detached.original());
+            // Reuse the outgoing edge so a caller that saved the original boundary can follow the exact connection.
+            EvaluationOrder connection = detached.outgoing();
+            removeEogEdge(connection);
             connection.setEnd(entry);
             connectEogEdge(connection, mutationContext);
         }
 
         if (successor != null) {
             for (Node exit : exits) {
-                connectEogEdge(new PropertyEdge<>(exit, successor), mutationContext);
+                connectEogEdge(new EvaluationOrder(exit, successor, false, null), mutationContext);
             }
         }
 
@@ -410,23 +455,92 @@ public final class TransformationUtil {
         }
     }
 
-    private static void connectEogEdge(PropertyEdge<Node> edge, GraphMutationContext mutationContext) {
+    private static void connectEogEdge(EvaluationOrder edge, GraphMutationContext mutationContext) {
         Node start = edge.getStart();
-        if (start == mutationContext.getDummyNeighbor() || isThrow(start)) {
+        if (start == mutationContext.getDummyNeighbor() || start instanceof Throw) {
             return;
         }
 
-        start.addNextEOG(edge);
-        edge.getEnd().addPrevEOG(edge);
+        attachEogEdge(edge, EOG_APPEND, EOG_APPEND);
+    }
+
+    private static EvaluationOrder copyEogEdge(EvaluationOrder edge) {
+        var copy = new EvaluationOrder(edge.getStart(), edge.getEnd(), edge.getUnreachable(), edge.getBranch());
+        copy.setIndex(edge.getIndex());
+        copy.setName(edge.getName());
+        copy.setScc(edge.getScc());
+        copy.setLoopBackEdge(edge.isLoopBackEdge());
+        copy.setLabels(edge.getLabels());
+        copy.getAssumptions().addAll(edge.getAssumptions());
+        return copy;
+    }
+
+    private static void attachEogEdge(EvaluationOrder edge, int outgoingPosition, int incomingPosition) {
+        var outgoing = edge.getStart().getNextEOGEdges();
+        var incoming = edge.getEnd().getPrevEOGEdges();
+        Set<Integer> usedIndices = new HashSet<>();
+        outgoing.forEach(existing -> usedIndices.add(existing.getIndex()));
+        incoming.forEach(existing -> usedIndices.add(existing.getIndex()));
+
+        // The mirror compares edges before any indexed insertion could repair a colliding index.
+        Integer index = edge.getIndex();
+        if (index == null || usedIndices.contains(index)) {
+            index = outgoing.size();
+            while (usedIndices.contains(index)) {
+                index++;
+            }
+        }
+        edge.setIndex(index);
+        outgoing.add(edge);
+        restoreEogPosition(outgoing, edge, outgoingPosition);
+        restoreEogPosition(incoming, edge, incomingPosition);
+    }
+
+    private static void restoreEogPosition(List<EvaluationOrder> edges, EvaluationOrder appended, int position) {
+        if (position == EOG_APPEND || position == edges.size() - 1) {
+            return;
+        }
+
+        // Reorder only the already attached objects; neither list slots nor edge indices encode the other side's order.
+        var rank = new IdentityHashMap<EvaluationOrder, Integer>();
+        for (int i = 0; i < edges.size() - 1; i++) {
+            rank.put(edges.get(i), i < position ? i : i + 1);
+        }
+        rank.put(appended, position);
+        edges.sort(Comparator.comparingInt(rank::get));
+    }
+
+    private static int identityPosition(List<EvaluationOrder> edges, EvaluationOrder edge) {
+        for (int i = 0; i < edges.size(); i++) {
+            if (edges.get(i) == edge) {
+                return i;
+            }
+        }
+        return EOG_APPEND;
     }
 
     /**
-     * Removes the same edge from both endpoints, leaving parallel edges intact.
+     * Removes the same edge from both endpoints, leaving parallel edges intact. An already detached edge is ignored.
      * @param edge the edge to disconnect
+     * @throws TransformationException if the edge is attached on only one side or an equal edge makes mirrored removal
+     * ambiguous
      */
-    public static void removeEogEdge(PropertyEdge<Node> edge) {
-        edge.getStart().getNextEOGEdges().removeIf(candidate -> candidate == edge);
-        edge.getEnd().getPrevEOGEdges().removeIf(candidate -> candidate == edge);
+    public static void removeEogEdge(EvaluationOrder edge) {
+        var outgoing = edge.getStart().getNextEOGEdges();
+        var incoming = edge.getEnd().getPrevEOGEdges();
+        int outgoingPosition = identityPosition(outgoing, edge);
+        int incomingPosition = identityPosition(incoming, edge);
+        if (outgoingPosition == EOG_APPEND && incomingPosition == EOG_APPEND) {
+            return;
+        }
+
+        // The reciprocal callbacks remove by equality and can otherwise erase an unrelated parallel edge.
+        if (outgoingPosition == EOG_APPEND || incomingPosition == EOG_APPEND || outgoing.indexOf(edge) != outgoingPosition
+                || outgoing.lastIndexOf(edge) != outgoingPosition || incoming.indexOf(edge) != incomingPosition
+                || incoming.lastIndexOf(edge) != incomingPosition) {
+            throw new TransformationException("Cannot detach an EOG edge without unique reciprocal membership");
+        }
+        outgoing.remove(outgoingPosition);
     }
 
     /**
@@ -438,8 +552,8 @@ public final class TransformationUtil {
      * @return the common successor, or {@code null} if there are no outgoing edges after filtering
      * @throws TransformationException if the outgoing edges lead to distinct successor nodes
      */
-    static Node getCommonSuccessor(Node predecessor, GraphMutationContext mutationContext) {
-        List<PropertyEdge<Node>> successors = getExitEdges(predecessor, normalExits(predecessor)).stream()
+    static Node getCommonSuccessor(AstNode predecessor, GraphMutationContext mutationContext) {
+        List<EvaluationOrder> successors = getExitEdges(predecessor, normalExits(predecessor)).stream()
                 .filter(edge -> edge.getEnd() != mutationContext.getDummyNeighbor()).toList();
         if (successors.isEmpty()) {
             return null;
@@ -498,14 +612,14 @@ public final class TransformationUtil {
      * @param maybeSuccessor the potential successor {@link Node}
      * @return true if {@code maybeSuccessor} is an AST successor of {@code element}
      */
-    public static boolean isAstSuccessor(Node element, Node maybeSuccessor) {
+    public static boolean isAstSuccessor(AstNode element, AstNode maybeSuccessor) {
         // If maybeSuccessor is the AST successor of element, then an exit edge of element points to maybeSuccessor
         // The exit is likely to be a child node, not element itself
-        List<Node> exits = getEogBorders(element).getExits();
+        List<AstNode> exits = getEogBorders(element).getExits();
         Node entry = getEntry(maybeSuccessor);
-        List<PropertyEdge<Node>> entryEdges = getEntryEdges(maybeSuccessor, entry);
 
-        return entryEdges.stream().anyMatch(e -> exits.contains(e.getStart()));
+        return getEntryEdges(maybeSuccessor, entry).stream().map(EvaluationOrder::getStart)
+                .anyMatch(start -> exits.stream().anyMatch(exit -> exit == start));
     }
 
     /**
@@ -515,9 +629,17 @@ public final class TransformationUtil {
      * @return true if {@code maybeSuccessor} is the EOG successor of {@code exit}
      */
     public static boolean isEogSuccessor(Node exit, Node maybeSuccessor) {
+        // After detachment, an EOG half can end at the dummy, which has no AST subtree.
+        if (!(maybeSuccessor instanceof AstNode astSuccessor)) {
+            List<Node> subtree = List.of(maybeSuccessor);
+            boolean hasExternalEntry = maybeSuccessor.getPrevEOG().stream().anyMatch(predecessor -> !subtree.contains(predecessor));
+            Node entry = hasExternalEntry ? maybeSuccessor : worklist(subtree, Node::getPrevEOG).getFirst();
+            return entry.getPrevEOGEdges().stream().anyMatch(edge -> exit == edge.getStart() && !subtree.contains(edge.getStart()));
+        }
+
         // Unlike isAstSuccessor, we check for edges from exit directly
-        Node entry = getEntry(maybeSuccessor);
-        List<PropertyEdge<Node>> entryEdges = getEntryEdges(maybeSuccessor, entry);
+        Node entry = getEntry(astSuccessor);
+        List<EvaluationOrder> entryEdges = getEntryEdges(astSuccessor, entry);
 
         return entryEdges.stream().anyMatch(e -> exit == e.getStart());
     }
@@ -531,7 +653,9 @@ public final class TransformationUtil {
      * @return the list of successors with no successors
      */
     private static <T> List<T> worklist(Collection<T> initialList, Function<T, ? extends List<T>> successorFunction) {
-        Collection<T> seen = new ArrayList<>(initialList);
+        // Distinct nodes can be equal, so visited nodes are tracked by identity.
+        Set<T> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        seen.addAll(initialList);
         Deque<T> worklist = new ArrayDeque<>(initialList);
         List<T> result = new ArrayList<>();
         while (!worklist.isEmpty()) {

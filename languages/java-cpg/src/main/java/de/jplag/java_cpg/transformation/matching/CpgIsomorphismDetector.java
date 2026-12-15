@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import de.fraunhofer.aisec.cpg.graph.AstNode;
 import de.fraunhofer.aisec.cpg.graph.Node;
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker;
 import de.jplag.java_cpg.transformation.matching.pattern.GraphPattern;
@@ -37,12 +38,12 @@ public class CpgIsomorphismDetector {
 
     /**
      * Sets the current graph to find pattern matches in.
-     * @param root The root {@link Node} of the graph.
+     * @param root The root {@link AstNode} of the graph.
      */
-    public void loadGraph(Node root) {
+    public void loadGraph(AstNode root) {
         nodeMap = new TreeMap<>(classComparator);
 
-        List<Node> allNodes = SubgraphWalker.INSTANCE.flattenAST(root);
+        List<AstNode> allNodes = SubgraphWalker.INSTANCE.flattenAST(root, node -> false);
         allNodes.forEach(this::registerNode);
     }
 

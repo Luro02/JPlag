@@ -1,10 +1,9 @@
 package de.jplag.java_cpg.transformation.matching.edges;
 
 import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.edge.PropertyEdge;
 
 /**
- * A {@link CpgNthEdge} represents an individual {@link PropertyEdge} out of a {@link CpgMultiEdge}.
+ * A {@link CpgNthEdge} represents an individual position in a {@link CpgMultiEdge}.
  * @param <T> source node type
  * @param <R> target node type
  */

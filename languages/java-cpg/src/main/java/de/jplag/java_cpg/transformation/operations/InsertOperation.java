@@ -2,15 +2,13 @@ package de.jplag.java_cpg.transformation.operations;
 
 import java.util.List;
 import java.util.Objects;
-import java.util.stream.IntStream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import de.fraunhofer.aisec.cpg.TranslationContext;
+import de.fraunhofer.aisec.cpg.graph.AstNode;
 import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.edge.Properties;
-import de.fraunhofer.aisec.cpg.graph.edge.PropertyEdge;
 import de.jplag.java_cpg.transformation.TransformationException;
 import de.jplag.java_cpg.transformation.matching.edges.AnyOfNEdge;
 import de.jplag.java_cpg.transformation.matching.edges.CpgEdge;
@@ -77,36 +75,29 @@ public final class InsertOperation<T extends Node, R extends Node> extends Graph
      * @param mutationContext graph mutation state owned by this translation
      */
     public void apply(TranslationContext ctx, T parent, R newTarget, int index, GraphMutationContext mutationContext) {
-        PropertyEdge<R> newEdge = new PropertyEdge<>(parent, newTarget);
-        newEdge.addProperty(Properties.INDEX, index);
-
-        // Set AST edge
-        List<PropertyEdge<R>> edges = nthEdge.getMultiEdge().getAllEdges(parent);
-        if (connectEog && index == edges.size() && !edges.isEmpty()) {
-            // This serves as an early check to ensure that distinct EOG successors are rejected before
-            // the AST is modified. This would otherwise be checked in insertAfter, but at that point
-            // it is too late.
-            TransformationUtil.getCommonSuccessor(edges.getLast().getEnd(), mutationContext);
-        }
-        edges.add(index, newEdge);
-        IntStream.range(index, edges.size()).forEach(i -> edges.get(i).addProperty(Properties.INDEX, i + 1));
-        if (nthEdge.isAst()) {
-            TransformationUtil.moveToParentScope(ctx, parent, newTarget);
+        var multiEdge = nthEdge.getMultiEdge();
+        List<R> siblings = connectEog ? multiEdge.getAllTargets(parent) : List.of();
+        boolean append = index == siblings.size();
+        AstNode neighbor = null;
+        if (!siblings.isEmpty()) {
+            neighbor = (AstNode) (append ? siblings.getLast() : siblings.get(index));
+            if (append) {
+                // Reject distinct EOG successors before modifying the AST.
+                TransformationUtil.getCommonSuccessor(neighbor, mutationContext);
+            }
         }
 
-        if (!connectEog) {
-            return;
-        }
+        multiEdge.insert(parent, index, newTarget);
+        // Only concrete AST collections support insertion.
+        AstNode child = (AstNode) newTarget;
+        TransformationUtil.moveToParentScope(ctx, parent, child);
 
-        if (index < edges.size() - 1) {
-            // successor exists
-            R successor = edges.get(index + 1).getEnd();
-            TransformationUtil.insertBefore(newTarget, successor, mutationContext);
-        } else if (index == edges.size() - 1 && edges.size() > 1) {
-            // predecessor exists
-            R previouslyLast = edges.get(index - 1).getEnd();
-            TransformationUtil.insertAfter(newTarget, previouslyLast, mutationContext);
-
+        if (neighbor != null) {
+            if (append) {
+                TransformationUtil.insertAfter(child, neighbor, mutationContext);
+            } else {
+                TransformationUtil.insertBefore(child, neighbor, mutationContext);
+            }
         }
     }
 

@@ -59,45 +59,45 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 
-import de.fraunhofer.aisec.cpg.graph.Node;
-import de.fraunhofer.aisec.cpg.graph.declarations.EnumConstantDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.EnumDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.FieldDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.IncludeDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.MethodDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.ParameterDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.RecordDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnitDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.VariableDeclaration;
-import de.fraunhofer.aisec.cpg.graph.statements.AssertStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.BreakStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.CaseStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.CatchClause;
-import de.fraunhofer.aisec.cpg.graph.statements.ContinueStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.DefaultStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.DoStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.ForEachStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.ForStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.GotoStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.IfStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.ReturnStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.Statement;
-import de.fraunhofer.aisec.cpg.graph.statements.SwitchStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.SynchronizedStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.TryStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.WhileStatement;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.AssignExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Block;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.CallExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.ConstructExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.LambdaExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.NewArrayExpression;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.UnaryOperator;
+import de.fraunhofer.aisec.cpg.graph.AstNode;
+import de.fraunhofer.aisec.cpg.graph.declarations.EnumConstant;
+import de.fraunhofer.aisec.cpg.graph.declarations.Enumeration;
+import de.fraunhofer.aisec.cpg.graph.declarations.Field;
+import de.fraunhofer.aisec.cpg.graph.declarations.Import;
+import de.fraunhofer.aisec.cpg.graph.declarations.Method;
+import de.fraunhofer.aisec.cpg.graph.declarations.Parameter;
+import de.fraunhofer.aisec.cpg.graph.declarations.Record;
+import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit;
+import de.fraunhofer.aisec.cpg.graph.declarations.Variable;
+import de.fraunhofer.aisec.cpg.graph.expressions.ArrayConstruction;
+import de.fraunhofer.aisec.cpg.graph.expressions.Assert;
+import de.fraunhofer.aisec.cpg.graph.expressions.Assign;
+import de.fraunhofer.aisec.cpg.graph.expressions.Block;
+import de.fraunhofer.aisec.cpg.graph.expressions.Break;
+import de.fraunhofer.aisec.cpg.graph.expressions.Call;
+import de.fraunhofer.aisec.cpg.graph.expressions.Case;
+import de.fraunhofer.aisec.cpg.graph.expressions.CatchClause;
+import de.fraunhofer.aisec.cpg.graph.expressions.Construction;
+import de.fraunhofer.aisec.cpg.graph.expressions.Continue;
+import de.fraunhofer.aisec.cpg.graph.expressions.Default;
+import de.fraunhofer.aisec.cpg.graph.expressions.DoWhile;
+import de.fraunhofer.aisec.cpg.graph.expressions.Expression;
+import de.fraunhofer.aisec.cpg.graph.expressions.For;
+import de.fraunhofer.aisec.cpg.graph.expressions.ForEach;
+import de.fraunhofer.aisec.cpg.graph.expressions.Goto;
+import de.fraunhofer.aisec.cpg.graph.expressions.IfElse;
+import de.fraunhofer.aisec.cpg.graph.expressions.Lambda;
+import de.fraunhofer.aisec.cpg.graph.expressions.Return;
+import de.fraunhofer.aisec.cpg.graph.expressions.Switch;
+import de.fraunhofer.aisec.cpg.graph.expressions.Synchronized;
+import de.fraunhofer.aisec.cpg.graph.expressions.Throw;
+import de.fraunhofer.aisec.cpg.graph.expressions.Try;
+import de.fraunhofer.aisec.cpg.graph.expressions.While;
 import de.jplag.TokenType;
 import de.jplag.java_cpg.transformation.operations.GraphMutationContext;
 
 /**
- * This class translates {@link Node}s into {@link CpgToken}s.
+ * This class translates {@link AstNode}s into {@link CpgToken}s.
  */
 public class CpgTokenizer {
     private final Function<Path, Path> originalPath;
@@ -123,7 +123,7 @@ public class CpgTokenizer {
         this.blockKinds = new IdentityHashMap<>();
     }
 
-    private void registerBlock(Statement statement, BlockKind kind) {
+    private void registerBlock(Expression statement, BlockKind kind) {
         if (statement instanceof Block block) {
             blockKinds.put(block, kind);
         }
@@ -134,72 +134,72 @@ public class CpgTokenizer {
      * @param node the visited node
      * @return the token for this visit, if the node produces one
      */
-    public Optional<CpgToken> visit(Node node) {
+    public Optional<CpgToken> visit(AstNode node) {
         CpgTokenType type = switch (node) {
-            case EnumConstantDeclaration _ -> ENUM_ELEMENT;
-            case EnumDeclaration _ -> ENUM_DECL_BEGIN;
-            case FieldDeclaration _ -> FIELD_DECL;
-            case IncludeDeclaration _ -> INCLUDE;
-            case MethodDeclaration methodDeclaration -> {
+            case EnumConstant _ -> ENUM_ELEMENT;
+            case Enumeration _ -> ENUM_DECL_BEGIN;
+            case Field _ -> FIELD_DECL;
+            case Import _ -> INCLUDE;
+            case Method methodDeclaration -> {
                 registerBlock(methodDeclaration.getBody(), BlockKind.METHOD_BODY);
                 yield METHOD_DECL_BEGIN;
             }
-            case NewArrayExpression _ -> NEW_ARRAY;
-            case ParameterDeclaration _ -> METHOD_PARAM;
-            case RecordDeclaration _ -> RECORD_DECL_BEGIN;
-            case VariableDeclaration _ -> VARIABLE_DECL;
-            case AssertStatement _ -> ASSERT_STATEMENT;
-            case BreakStatement _ -> BREAK;
-            case DefaultStatement _ -> DEFAULT_STATEMENT;
-            case CaseStatement _ -> CASE_STATEMENT;
+            case ArrayConstruction _ -> NEW_ARRAY;
+            case Parameter _ -> METHOD_PARAM;
+            case Record _ -> RECORD_DECL_BEGIN;
+            case Variable _ -> VARIABLE_DECL;
+            case Assert _ -> ASSERT_STATEMENT;
+            case Break _ -> BREAK;
+            case Default _ -> DEFAULT_STATEMENT;
+            case Case _ -> CASE_STATEMENT;
             case CatchClause _ -> CATCH_CLAUSE_BEGIN;
-            case ContinueStatement _ -> CONTINUE;
-            case DoStatement doStatement -> {
+            case Continue _ -> CONTINUE;
+            case DoWhile doStatement -> {
                 registerBlock(doStatement.getStatement(), BlockKind.DO_WHILE_BODY);
                 yield DO_WHILE_STATEMENT;
             }
-            case ForEachStatement forEachStatement -> {
+            case ForEach forEachStatement -> {
                 registerBlock(forEachStatement.getStatement(), BlockKind.FOR_BODY);
                 yield FOR_STATEMENT;
             }
-            case ForStatement forStatement -> {
+            case For forStatement -> {
                 registerBlock(forStatement.getStatement(), BlockKind.FOR_BODY);
                 yield FOR_STATEMENT;
             }
-            case GotoStatement _ -> GOTO_STATEMENT;
-            case IfStatement ifStatement -> {
+            case Goto _ -> GOTO_STATEMENT;
+            case IfElse ifStatement -> {
                 registerBlock(ifStatement.getThenStatement(), BlockKind.IF_THEN);
                 registerBlock(ifStatement.getElseStatement(), BlockKind.IF_ELSE);
                 yield IF_STATEMENT;
             }
-            case LambdaExpression _ -> LAMBDA_EXPRESSION;
+            case Lambda _ -> LAMBDA_EXPRESSION;
             // implicit return without return value
-            case ReturnStatement returnStatement when returnStatement.getLocation() != null -> RETURN;
-            case SwitchStatement switchStatement -> {
+            case Return returnStatement when returnStatement.getLocation() != null -> RETURN;
+            case Switch switchStatement -> {
                 registerBlock(switchStatement.getStatement(), BlockKind.SWITCH_BODY);
                 yield SWITCH_STATEMENT;
             }
-            case SynchronizedStatement synchronizedStatement -> {
+            case Synchronized synchronizedStatement -> {
                 registerBlock(synchronizedStatement.getBlock(), BlockKind.SYNCHRONIZED_BODY);
                 yield SYNCHRONIZED_STATEMENT;
             }
-            case TryStatement tryStatement -> {
+            case Try tryStatement -> {
                 registerBlock(tryStatement.getTryBlock(), BlockKind.TRY_BODY);
                 registerBlock(tryStatement.getFinallyBlock(), BlockKind.FINALLY_BODY);
                 yield TRY_STATEMENT;
             }
-            case UnaryOperator unaryOperator when "throw".equals(unaryOperator.getOperatorCode()) -> THROW;
-            case WhileStatement whileStatement -> {
+            case Throw _ -> THROW;
+            case While whileStatement -> {
                 registerBlock(whileStatement.getStatement(), BlockKind.WHILE_BODY);
                 yield WHILE_STATEMENT;
             }
-            case AssignExpression _ -> ASSIGNMENT;
+            case Assign _ -> ASSIGNMENT;
             case Block block -> {
                 var kind = blockKinds.get(block);
                 yield kind == null ? null : kind.opening;
             }
-            case ConstructExpression _ -> CONSTRUCTOR_CALL;
-            case CallExpression _ -> METHOD_CALL;
+            case Construction _ -> CONSTRUCTOR_CALL;
+            case Call _ -> METHOD_CALL;
             default -> null;
         };
 
@@ -211,14 +211,14 @@ public class CpgTokenizer {
      * @param node the exited node
      * @return the token for this exit, if the node produces one
      */
-    public Optional<CpgToken> exit(Node node) {
-        if (node instanceof TranslationUnitDeclaration translationUnitDeclaration) {
+    public Optional<CpgToken> exit(AstNode node) {
+        if (node instanceof TranslationUnit translationUnitDeclaration) {
             return Optional.of(CpgToken.fileEnd(translationUnitDeclaration, originalPath));
         }
 
         CpgTokenType type = switch (node) {
-            case EnumDeclaration _ -> ENUM_DECL_END;
-            case RecordDeclaration _ -> RECORD_DECL_END;
+            case Enumeration _ -> ENUM_DECL_END;
+            case Record _ -> RECORD_DECL_END;
             case CatchClause _ -> CATCH_CLAUSE_END;
             case Block block -> {
                 var kind = blockKinds.remove(block);
@@ -230,7 +230,23 @@ public class CpgTokenizer {
         return createToken(type, node, true);
     }
 
-    private Optional<CpgToken> createToken(TokenType type, Node node, boolean isEndToken) {
+    /**
+     * Identifies the lambda subtree that represents a Java method reference so it can be skipped during tokenization.
+     * @param node the candidate subtree root
+     * @return whether the lambda and its body share one source location
+     */
+    public static boolean isSynthesizedMethodReference(AstNode node) {
+        if (!(node instanceof Lambda lambda) || lambda.getLocation() == null || lambda.getFunction() == null) {
+            return false;
+        }
+
+        // The CPG 11.0.6 Java frontend gives every synthesized node the reference's span. An explicit lambda's body starts
+        // after its arrow.
+        var body = lambda.getFunction().getBody();
+        return body != null && lambda.getLocation().equals(body.getLocation());
+    }
+
+    private Optional<CpgToken> createToken(TokenType type, AstNode node, boolean isEndToken) {
         if (type == null) {
             return Optional.empty();
         }

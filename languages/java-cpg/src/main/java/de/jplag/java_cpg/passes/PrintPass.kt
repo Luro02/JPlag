@@ -1,10 +1,11 @@
 package de.jplag.java_cpg.passes
 
 import de.fraunhofer.aisec.cpg.TranslationContext
-import de.fraunhofer.aisec.cpg.graph.Node
-import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnitDeclaration
+import de.fraunhofer.aisec.cpg.graph.AstNode
+import de.fraunhofer.aisec.cpg.graph.declarations.TranslationUnit
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker
 import de.fraunhofer.aisec.cpg.passes.TranslationUnitPass
+import de.fraunhofer.aisec.cpg.processing.strategy.Strategy
 import java.util.*
 
 /**
@@ -13,9 +14,9 @@ import java.util.*
 class PrintPass(ctx: TranslationContext) : TranslationUnitPass(ctx) {
 
 
-    override fun accept(translationUnitDeclaration: TranslationUnitDeclaration) {
-        val graphWalker = SubgraphWalker.IterativeGraphWalker()
-        graphWalker.registerOnNodeVisit { node: Node, _ ->
+    override fun accept(translationUnitDeclaration: TranslationUnit) {
+        val graphWalker = SubgraphWalker.IterativeGraphWalker(Strategy::AST_FORWARD)
+        graphWalker.registerOnNodeVisit { node: AstNode, _ ->
             var code = node.code
             if (Objects.isNull(code)) {
                 code = "~no code~"

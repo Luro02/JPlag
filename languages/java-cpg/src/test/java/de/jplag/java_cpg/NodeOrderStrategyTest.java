@@ -7,22 +7,26 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import de.fraunhofer.aisec.cpg.TranslationConfiguration;
 import de.fraunhofer.aisec.cpg.TranslationManager;
+import de.fraunhofer.aisec.cpg.TranslationResult;
 import de.fraunhofer.aisec.cpg.frontends.java.JavaLanguage;
 import de.fraunhofer.aisec.cpg.graph.Name;
-import de.fraunhofer.aisec.cpg.graph.declarations.MethodDeclaration;
-import de.fraunhofer.aisec.cpg.graph.declarations.RecordDeclaration;
-import de.fraunhofer.aisec.cpg.graph.statements.expressions.Block;
+import de.fraunhofer.aisec.cpg.graph.declarations.Method;
+import de.fraunhofer.aisec.cpg.graph.declarations.Record;
+import de.fraunhofer.aisec.cpg.graph.expressions.Block;
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker;
 import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation;
 import de.fraunhofer.aisec.cpg.sarif.Region;
 import de.jplag.Token;
 import de.jplag.java_cpg.visitor.NodeOrderStrategy;
+
+import kotlin.jvm.JvmClassMappingKt;
 
 /**
  * Checks file ordering and method ordering with and without a translation's call-graph order.
@@ -51,7 +55,7 @@ class NodeOrderStrategyTest {
 
     @Test
     void sourceOrderPlacesMissingLocationsLast() {
-        var record = new RecordDeclaration();
+        var record = new Record();
         record.setMethods(List.of(method("later", 11), method("implicit", 0), method("earlier", 7)));
 
         assertEquals(List.of("earlier", "later", "implicit"), methodNames(new NodeOrderStrategy(), record));
@@ -59,7 +63,7 @@ class NodeOrderStrategyTest {
 
     @Test
     void missingLocationsKeepInsertionOrder() {
-        var record = new RecordDeclaration();
+        var record = new Record();
         record.setMethods(List.of(method("first", 0), method("second", 0)));
 
         assertEquals(List.of("first", "second"), methodNames(new NodeOrderStrategy(), record));
@@ -71,26 +75,68 @@ class NodeOrderStrategyTest {
      */
     @Test
     void callGraphOrderTakesPrecedenceOverSourceOrder() throws Exception {
-        var configuration = new TranslationConfiguration.Builder().sourceLocations(FILE.toFile()).registerLanguage(new JavaLanguage()).build();
-        var graph = TranslationManager.builder().config(configuration).build().analyze().get();
-        var record = SubgraphWalker.INSTANCE.flattenAST(graph).stream().filter(RecordDeclaration.class::isInstance).map(RecordDeclaration.class::cast)
-                .filter(candidate -> candidate.getName().getLocalName().equals("GetterSetter")).findFirst().orElseThrow();
+        var configuration = new TranslationConfiguration.Builder().sourceLocations(FILE.toFile())
+                .registerLanguage(JvmClassMappingKt.getKotlinClass(JavaLanguage.class)).build();
+        var graph = TranslationManager.builder().config(configuration).build().analyze(null, null).get();
+        var record = record(graph, "GetterSetter");
         var strategy = new NodeOrderStrategy();
         strategy.getIterator(graph);
 
-        MethodDeclaration getter = record.getMethods().getFirst();
-        MethodDeclaration setter = record.getMethods().getLast();
+        Method getter = record.getMethods().getFirst();
+        Method setter = record.getMethods().getLast();
         PhysicalLocation getterLocation = getter.getLocation();
         getter.setLocation(setter.getLocation());
         setter.setLocation(getterLocation);
-        record.addMethod(method("unrankedLater", 2));
-        record.addMethod(method("unrankedEarlier", 1));
+        record.addDeclaration(method("unrankedLater", 2));
+        record.addDeclaration(method("unrankedEarlier", 1));
 
         assertEquals(List.of("getInstance", "setInstance", "unrankedEarlier", "unrankedLater"), methodNames(strategy, record));
     }
 
-    private static MethodDeclaration method(String name, int line) {
-        var method = new MethodDeclaration();
+    /**
+     * Reading {@code numbers.length} makes CPG infer a record for {@code int}. The int argument must then still reach only
+     * the {@code Object} overload, not the unrelated {@code List} overload.
+     * @param directory temporary directory for the fixture
+     * @throws Exception if the fixture cannot be written or parsed
+     */
+    @Test
+    void primitiveArgumentDoesNotPullUnrelatedReferenceOverloadIntoCallOrder(@TempDir Path directory) throws Exception {
+        Path file = directory.resolve("Main.java");
+        Files.writeString(file, """
+                import java.util.List;
+                class Main {
+                    public static void main(String[] args) {
+                        int[] numbers = new int[2];
+                        show(numbers.length);
+                    }
+                    static void unrelated() {}
+                    static void show(List values) {}
+                    static void show(Object value) {}
+                }
+                """);
+        var graph = new CpgAdapter().translate(Set.of(file));
+        var record = record(graph, "Main");
+        var strategy = new NodeOrderStrategy();
+        strategy.getIterator(graph);
+
+        List<String> order = new ArrayList<>();
+        strategy.getIterator(record).forEachRemaining(node -> {
+            if (node instanceof Method method) {
+                List<String> parameterTypes = method.getParameters().stream().map(p -> p.getType().getName().getLocalName()).toList();
+                order.add(method.getName().getLocalName() + parameterTypes);
+            }
+        });
+
+        assertEquals(List.of("main[String[]]", "show[Object]", "unrelated[]", "show[List]"), order);
+    }
+
+    private static Record record(TranslationResult graph, String name) {
+        return SubgraphWalker.INSTANCE.flattenAST(graph, _ -> false).stream().filter(Record.class::isInstance).map(Record.class::cast)
+                .filter(candidate -> candidate.getName().getLocalName().equals(name)).findFirst().orElseThrow();
+    }
+
+    private static Method method(String name, int line) {
+        var method = new Method();
         method.setName(new Name(name, null, "."));
         method.setBody(new Block());
         if (line > 0) {
@@ -99,10 +145,10 @@ class NodeOrderStrategyTest {
         return method;
     }
 
-    private static List<String> methodNames(NodeOrderStrategy strategy, RecordDeclaration record) {
+    private static List<String> methodNames(NodeOrderStrategy strategy, Record record) {
         List<String> names = new ArrayList<>();
         strategy.getIterator(record).forEachRemaining(node -> {
-            if (node instanceof MethodDeclaration method) {
+            if (node instanceof Method method) {
                 names.add(method.getName().getLocalName());
             }
         });
