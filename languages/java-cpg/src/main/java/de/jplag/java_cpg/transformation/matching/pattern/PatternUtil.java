@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 
 import de.fraunhofer.aisec.cpg.graph.Node;
 import de.fraunhofer.aisec.cpg.graph.declarations.Declaration;
+import de.fraunhofer.aisec.cpg.graph.declarations.Field;
 import de.fraunhofer.aisec.cpg.graph.declarations.Record;
 import de.fraunhofer.aisec.cpg.graph.expressions.Call;
 import de.fraunhofer.aisec.cpg.graph.expressions.Expression;
@@ -247,12 +248,13 @@ public class PatternUtil {
      */
     public static Predicate<Expression> isFieldReference() {
         return expression -> {
-            if (!(expression instanceof MemberAccess fieldAccess)) {
-                return false;
+            if (expression instanceof MemberAccess fieldAccess) {
+                if (!(fieldAccess.getBase() instanceof Reference thisOrClassReference))
+                    return false;
+                return thisOrClassReference.getName().toString().equals("this") || thisOrClassReference.getRefersTo() instanceof Record;
             }
-            if (!(fieldAccess.getBase() instanceof Reference thisOrClassReference))
-                return false;
-            return thisOrClassReference.getName().toString().equals("this") || thisOrClassReference.getRefersTo() instanceof Record;
+            // CPG 11 represents an unqualified static field read such as `return count;` as a plain reference to the field.
+            return expression instanceof Reference reference && reference.getRefersTo() instanceof Field;
         };
     }
 

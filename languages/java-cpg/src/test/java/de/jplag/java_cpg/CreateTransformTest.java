@@ -4,6 +4,7 @@ import static de.jplag.java_cpg.transformation.TransformationRepository.forState
 import static de.jplag.java_cpg.transformation.TransformationRepository.inlineSingleUseVariable;
 import static de.jplag.java_cpg.transformation.TransformationRepository.moveConstantToOnlyUsingClass;
 import static de.jplag.java_cpg.transformation.TransformationRepository.removeAssertion;
+import static de.jplag.java_cpg.transformation.TransformationRepository.removeGetterMethod;
 import static de.jplag.java_cpg.transformation.TransformationRepository.removeOptionalGetCall;
 import static de.jplag.java_cpg.transformation.TransformationRepository.removeOptionalOfCall;
 import static de.jplag.java_cpg.transformation.TransformationRepository.removeUnusedVariableDeclaration;
@@ -145,6 +146,23 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
                 SubgraphWalker.INSTANCE.flattenAST(function, node -> false).stream()
                         .anyMatch(node -> node instanceof Variable variable && "remaining".equals(variable.getName().getLocalName())),
                 "The declaration must stay because the loop condition writes the variable");
+    }
+
+    @Test
+    void getterRemovalAlsoRemovesStaticGetters() throws Exception {
+        var graph = translate("""
+                class Example {
+                    static int total;
+                    int count;
+                    static int getTotal() { return total; }
+                    int getCount() { return count; }
+                    int getDouble() { return count * 2; }
+                }
+                """, removeGetterMethod);
+
+        var example = SubgraphWalker.INSTANCE.flattenAST(graph, node -> false).stream().filter(Record.class::isInstance).map(Record.class::cast)
+                .filter(record -> "Example".equals(record.getName().getLocalName())).findFirst().orElseThrow();
+        assertEquals(List.of("getDouble"), example.getMethods().stream().map(method -> method.getName().getLocalName()).toList());
     }
 
     @Test
