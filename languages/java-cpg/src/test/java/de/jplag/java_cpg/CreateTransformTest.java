@@ -130,6 +130,24 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
     }
 
     @Test
+    void inliningKeepsVariableDecrementedInLoopCondition() throws Exception {
+        var function = testFunction(translate("""
+                import java.util.Scanner;
+                class Example {
+                    static void test(Scanner scanner) {
+                        int remaining = scanner.nextInt();
+                        while (remaining-- > 0) { System.out.println(scanner.nextInt()); }
+                    }
+                }
+                """, inlineSingleUseVariable));
+
+        assertTrue(
+                SubgraphWalker.INSTANCE.flattenAST(function, node -> false).stream()
+                        .anyMatch(node -> node instanceof Variable variable && "remaining".equals(variable.getName().getLocalName())),
+                "The declaration must stay because the loop condition writes the variable");
+    }
+
+    @Test
     void unusedDeclarationRemovalKeepsTryResources() throws Exception {
         var graph = translate("""
                 class Example {
