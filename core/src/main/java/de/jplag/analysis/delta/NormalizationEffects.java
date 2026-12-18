@@ -8,10 +8,10 @@ import java.util.Set;
 
 import de.jplag.SharedTokenType;
 import de.jplag.Token;
-import de.jplag.analysis.delta.DeltaRecorder.HistoryEntry;
-import de.jplag.analysis.delta.DeltaRecorder.NormalizationHistory;
-import de.jplag.analysis.delta.DeltaRecorder.RecordedScope;
-import de.jplag.analysis.delta.DeltaRecorder.TokenChange;
+import de.jplag.analysis.history.HistoryEntry;
+import de.jplag.analysis.history.NormalizationHistory;
+import de.jplag.analysis.history.RecordedScope;
+import de.jplag.analysis.history.TokenChange;
 
 /**
  * Finds the named normalizations that added or changed tokens still present at the end of replay.
@@ -49,8 +49,8 @@ public final class NormalizationEffects {
             switch (entry) {
                 case RecordedScope(var name, var children) -> tokens = replay(tokens, children, normalization == null ? name : normalization,
                         effects);
-                case TokenChange(var delta) -> {
-                    List<Token> next = delta.apply(tokens);
+                case TokenChange change -> {
+                    List<Token> next = change.apply(tokens);
                     attribute(tokens, next, normalization, effects);
                     tokens = next;
                 }

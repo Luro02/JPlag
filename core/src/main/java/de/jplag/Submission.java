@@ -25,8 +25,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import de.jplag.analysis.delta.DeltaRecorder;
-import de.jplag.analysis.delta.DeltaRecorder.NormalizationHistory;
 import de.jplag.analysis.delta.NormalizationEffects;
+import de.jplag.analysis.history.NormalizationHistory;
 import de.jplag.commentextraction.Comment;
 import de.jplag.commentextraction.CommentExtractor;
 import de.jplag.commentextraction.CommentExtractorSettings;

@@ -11,6 +11,10 @@ import java.util.function.Supplier;
 
 import de.jplag.NormalizationRecorder;
 import de.jplag.Token;
+import de.jplag.analysis.history.HistoryEntry;
+import de.jplag.analysis.history.NormalizationHistory;
+import de.jplag.analysis.history.RecordedScope;
+import de.jplag.analysis.history.TokenChange;
 
 /**
  * Builds an ordered history of token changes for one submission. Scopes group changes without altering replay order.
@@ -115,51 +119,5 @@ public final class DeltaRecorder implements NormalizationRecorder {
     }
 
     private record OpenScope(String name, List<HistoryEntry> entries) {
-    }
-
-    /**
-     * An ordered change or nested scope in a normalization history.
-     */
-    public sealed interface HistoryEntry permits TokenChange, RecordedScope {
-    }
-
-    /**
-     * An edit between successive observations.
-     * @param delta edits that reproduce the observed change
-     */
-    public record TokenChange(Delta<Token> delta) implements HistoryEntry {
-    }
-
-    /**
-     * History observed while one normalization was active.
-     * @param name the normalization name
-     * @param entries the changes and nested scopes in observation order
-     */
-    public record RecordedScope(String name, List<HistoryEntry> entries) implements HistoryEntry {
-        /**
-         * Captures the entries when the scope closes.
-         * @param name the normalization name
-         * @param entries the completed entries in observation order
-         */
-        public RecordedScope {
-            entries = List.copyOf(entries);
-        }
-    }
-
-    /**
-     * Token history for one submission parse.
-     * @param baseline the stream before recorded changes
-     * @param entries the changes in observation order
-     */
-    public record NormalizationHistory(List<Token> baseline, List<HistoryEntry> entries) {
-        /**
-         * Captures the baseline and entries independently of the recorder.
-         * @param baseline the stream before recorded changes
-         * @param entries the completed history
-         */
-        public NormalizationHistory {
-            baseline = List.copyOf(baseline);
-            entries = List.copyOf(entries);
-        }
     }
 }

@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Test;
 
 import de.jplag.Token;
 import de.jplag.TokenType;
-import de.jplag.analysis.delta.DeltaRecorder.RecordedScope;
-import de.jplag.analysis.delta.DeltaRecorder.TokenChange;
+import de.jplag.analysis.history.RecordedScope;
+import de.jplag.analysis.history.TokenChange;
 
 class DeltaRecorderTest {
     @Test
@@ -41,8 +41,14 @@ class DeltaRecorderTest {
         var afterNestedScope = assertInstanceOf(TokenChange.class, nested.entries().getFirst()).delta().apply(beforeNestedScope);
         assertEquals(List.of(third, fileEnd), afterNestedScope);
 
+        assertEquals(List.of(first, second, third, fileEnd), history.baseline());
+        var afterOuterScope = outer.apply(history.baseline());
+        assertEquals(List.of(third, fileEnd), afterOuterScope);
+
         var finalChange = assertInstanceOf(TokenChange.class, history.entries().getLast());
-        assertEquals(List.of(fileEnd), finalChange.delta().apply(afterNestedScope));
+        var replayed = finalChange.apply(afterOuterScope);
+        assertEquals(List.of(fileEnd.identity()), replayed.stream().map(Token::identity).toList());
+        assertEquals(List.of(fileEnd.getType()), replayed.stream().map(Token::getType).toList());
     }
 
     @Test
@@ -59,8 +65,9 @@ class DeltaRecorderTest {
 
         var history = recorder.complete(List.of(changedThird, first, second));
 
+        assertEquals(1, history.entries().size());
         var change = assertInstanceOf(TokenChange.class, history.entries().getFirst());
-        var replayed = change.delta().apply(history.baseline());
+        var replayed = change.apply(history.baseline());
         assertEquals(List.of(third.identity(), first.identity(), second.identity()), replayed.stream().map(Token::identity).toList());
         assertEquals(List.of(expression, statement, statement), replayed.stream().map(Token::getType).toList());
     }
