@@ -3,10 +3,9 @@ package de.jplag.analysis.delta;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.SequencedCollection;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
@@ -28,7 +27,7 @@ record SequenceDiffer<T, K>(Function<? super T, ? extends K> identity, BiPredica
         int suffix = suffix(before, after, prefix);
         var source = new Range(prefix, before.size() - suffix);
         var target = new Range(prefix, after.size() - suffix);
-        var matches = associate(before, after, source);
+        var matches = associate(before, after, source, target);
         List<Edit<T>> edits = new ArrayList<>();
 
         boolean reordered = isReordered(matches);
@@ -45,33 +44,23 @@ record SequenceDiffer<T, K>(Function<? super T, ? extends K> identity, BiPredica
         return new Delta<>(edits);
     }
 
-    private List<Correspondence> associate(List<? extends T> before, List<? extends T> after, Range source) {
-        var beforeById = indexByIdentity(before);
-        var afterById = indexByIdentity(after);
+    private List<Correspondence> associate(List<? extends T> before, List<? extends T> after, Range source, Range target) {
+        // Unique identities in the unchanged prefix and suffix are already paired.
+        Map<K, Integer> afterById = HashMap.newHashMap(target.length());
+        for (int index = target.start(); index < target.end(); index++) {
+            afterById.put(identity.apply(after.get(index)), index);
+        }
+
         List<Correspondence> matches = new ArrayList<>();
 
-        for (var entry : beforeById.entrySet()) {
-            int beforeIndex = entry.getValue();
-            Integer afterIndex = afterById.get(entry.getKey());
-            if (source.contains(beforeIndex) && afterIndex != null) {
-                matches.add(new Correspondence(beforeIndex, afterIndex, matches.size()));
+        for (int index = source.start(); index < source.end(); index++) {
+            Integer afterIndex = afterById.get(identity.apply(before.get(index)));
+            if (afterIndex != null) {
+                matches.add(new Correspondence(index, afterIndex, matches.size()));
             }
         }
 
         return matches;
-    }
-
-    private Map<K, Integer> indexByIdentity(List<? extends T> sequence) {
-        Map<K, Integer> indices = new LinkedHashMap<>();
-        int index = 0;
-        for (T element : sequence) {
-            K key = Objects.requireNonNull(identity.apply(element));
-            if (indices.putIfAbsent(key, index) != null) {
-                throw new IllegalStateException("Duplicate token identity: " + key);
-            }
-            index++;
-        }
-        return indices;
     }
 
     private static boolean isReordered(List<Correspondence> matches) {
