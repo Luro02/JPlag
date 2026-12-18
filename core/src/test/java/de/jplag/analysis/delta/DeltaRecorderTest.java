@@ -2,6 +2,8 @@ package de.jplag.analysis.delta;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -14,6 +16,37 @@ import de.jplag.analysis.history.RecordedScope;
 import de.jplag.analysis.history.TokenChange;
 
 class DeltaRecorderTest {
+    @Test
+    void nestedScopesWithoutEditsShareTheLastChangedStream() {
+        Token token = identifiedToken("first", () -> "statement", Path.of("Example.java"), 1);
+        var recorder = new DeltaRecorder();
+        recorder.initialize(List::of);
+        recorder.beginScope("insert", List::of);
+        recorder.capture(() -> List.of(token));
+        recorder.endScope();
+        recorder.beginScope("outer", () -> List.of(token));
+        recorder.beginScope("inner", () -> List.of(token));
+        recorder.endScope();
+        recorder.endScope();
+
+        var checkpoints = recorder.complete(List.of(token)).checkpoints();
+        assertEquals("outer", checkpoints.getLast().completedScope());
+        assertEquals(List.of(token), checkpoints.get(1).tokens());
+        assertSame(checkpoints.get(1).tokens(), checkpoints.getLast().tokens());
+    }
+
+    @Test
+    void rejectsTrailingUnscopedChangeWhenBuildingCheckpoints() {
+        var recorder = new DeltaRecorder();
+        recorder.initialize(List::of);
+        recorder.beginScope("move", List::of);
+        recorder.endScope();
+        var added = identifiedToken("added", () -> "statement", Path.of("Example.java"), 1);
+        var history = recorder.complete(List.of(added));
+
+        assertThrows(IllegalStateException.class, history::checkpoints);
+    }
+
     @Test
     void nestedScopesKeepChangesWithTheScopeThatObservedThem() {
         TokenType statement = () -> "statement";

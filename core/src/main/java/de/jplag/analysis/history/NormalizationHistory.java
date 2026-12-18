@@ -24,21 +24,15 @@ public record NormalizationHistory(List<Token> baseline, List<HistoryEntry> entr
     /**
      * A point in the history where the submission's token stream can be compared with another submission's stream.
      * @param completedScope the name of the top-level scope that just ended, or null for the baseline
-     * @param tokens the submission's token stream at this point
+     * @param tokens an immutable snapshot of the submission's token stream at this point
      */
     public record Checkpoint(String completedScope, List<Token> tokens) {
-        /**
-         * Copies the list so later changes to its order or contents cannot affect this checkpoint.
-         * @param completedScope the completed scope name, or null for the baseline
-         * @param tokens the tokens to retain in their current order
-         */
-        public Checkpoint {
-            tokens = List.copyOf(tokens);
-        }
     }
 
     /**
-     * Replays the baseline and the stream after each named top-level scope.
+     * Replays the baseline and the stream after each named top-level scope. A scope with no recorded edits, including in
+     * its nested scopes, shares the preceding checkpoint's token list. Callers can therefore recognize unchanged streams
+     * without comparing every token.
      * @return checkpoints in history order
      * @throws IllegalStateException if a top-level change occurs outside a named scope
      */

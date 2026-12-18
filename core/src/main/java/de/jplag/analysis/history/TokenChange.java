@@ -12,7 +12,7 @@ import de.jplag.analysis.delta.Delta;
 public record TokenChange(Delta<Token> delta) implements HistoryEntry {
 
     @Override
-    public List<Token> apply(List<? extends Token> tokens) {
+    public List<Token> apply(List<Token> tokens) {
         return this.delta.apply(tokens);
     }
 }

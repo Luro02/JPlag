@@ -13,5 +13,5 @@ public sealed interface HistoryEntry permits TokenChange, RecordedScope {
      * @param tokens the token stream immediately before this entry
      * @return the token stream after all changes in this entry
      */
-    List<Token> apply(List<? extends Token> tokens);
+    List<Token> apply(List<Token> tokens);
 }

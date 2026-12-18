@@ -20,8 +20,8 @@ public record RecordedScope(String name, List<HistoryEntry> entries) implements 
     }
 
     @Override
-    public List<Token> apply(List<? extends Token> tokens) {
-        List<Token> result = List.copyOf(tokens);
+    public List<Token> apply(List<Token> tokens) {
+        List<Token> result = tokens;
         for (var entry : this.entries) {
             result = entry.apply(result);
         }
