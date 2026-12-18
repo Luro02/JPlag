@@ -408,10 +408,21 @@ public class Submission implements Comparable<Submission> {
      * @return A shallow copy of this submission with the same name, root, files, etc.
      */
     public Submission copy() {
-        Submission copy = new Submission(name, submissionRootFile, isNew, files, language);
-        copy.setTokenList(tokenList);
+        Submission copy = copyWithTokens(tokenList);
         copy.normalizationHistory = normalizationHistory;
         copy.setBaseCodeComparison(baseCodeComparison);
+        return copy;
+    }
+
+    /**
+     * Copies the current submission, but replaces the tokens with the provided one and removes associated history and base
+     * code.
+     * @param tokenList the new tokens of the submission
+     * @return a shallow copy of the submission
+     */
+    public Submission copyWithTokens(List<Token> tokenList) {
+        Submission copy = new Submission(name, submissionRootFile, isNew, files, language);
+        copy.setTokenList(tokenList);
         copy.state = state;
         return copy;
     }

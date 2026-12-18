@@ -19,8 +19,12 @@ import de.jplag.logging.ProgressBarType;
  * {@link TokenSequenceMapper#getTokenSequenceFor(Submission)}.
  */
 public class TokenSequenceMapper {
-    private final Map<TokenType, Integer> tokenTypeToId;
-    private final Map<Submission, int[]> submissionToTokenSequence;
+    private final Map<TokenType, Integer> tokenTypeToId = new HashMap<>();
+    private final Map<Submission, int[]> submissionToTokenSequence = new IdentityHashMap<>();
+
+    private TokenSequenceMapper() {
+        tokenTypeToId.put(SharedTokenType.FILE_END, 0);
+    }
 
     /**
      * Creates the submission to token ID mapping for a set of submissions. This will also show the progress to the user
@@ -28,19 +32,22 @@ public class TokenSequenceMapper {
      * @param submissionSet is the set of submissions to process.
      */
     public TokenSequenceMapper(SubmissionSet submissionSet) {
-        tokenTypeToId = new HashMap<>();
-        submissionToTokenSequence = new IdentityHashMap<>();
-
-        tokenTypeToId.put(SharedTokenType.FILE_END, 0);
-
-        addSubmissions(submissionSet);
+        this();
+        ProgressBarLogger.iterate(ProgressBarType.TOKEN_SEQUENCE_CREATION, submissionSet.getSubmissions(), this::addSingleSubmission);
         if (submissionSet.hasBaseCode()) {
             addSingleSubmission(submissionSet.getBaseCode());
         }
     }
 
-    private void addSubmissions(SubmissionSet submissionSet) {
-        ProgressBarLogger.iterate(ProgressBarType.TOKEN_SEQUENCE_CREATION, submissionSet.getSubmissions(), this::addSingleSubmission);
+    /**
+     * Maps a single pair without starting a progress bar for each replayed checkpoint.
+     * @param first one submission to compare
+     * @param second the other submission whose token types use the same integer mapping
+     */
+    public TokenSequenceMapper(Submission first, Submission second) {
+        this();
+        addSingleSubmission(first);
+        addSingleSubmission(second);
     }
 
     private void addSingleSubmission(Submission submission) {
