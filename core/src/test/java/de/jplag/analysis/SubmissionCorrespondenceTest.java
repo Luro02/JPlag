@@ -135,6 +135,14 @@ class SubmissionCorrespondenceTest {
         return submission(name, root, List.of(first, second));
     }
 
+    static Submission submission(String name, List<Token> tokens) {
+        return submission(name, Path.of(""), tokens);
+    }
+
+    static Token token(String identity, TokenType type) {
+        return withIdentity(new Token(type, Path.of("Main.java"), 1, 1, 1, 2, 1), identity);
+    }
+
     static Token withIdentity(Token token, String identity) {
         token.assignIdentity(identity);
         return token;
