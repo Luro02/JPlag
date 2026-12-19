@@ -16,6 +16,7 @@
             <includes>
                 <include>de.fraunhofer.aisec:cpg-core</include>
                 <include>de.fraunhofer.aisec:cpg-language-java</include>
+                <include>com.github.javaparser:javaparser-symbol-solver-core</include>
             </includes>
             <unpackOptions>
                 <excludes>
@@ -30,6 +31,7 @@
                     <exclude>de/fraunhofer/aisec/cpg/graph/expressions/Break*.class</exclude>
                     <exclude>de/fraunhofer/aisec/cpg/passes/DFGPass*.class</exclude>
                     <exclude>de/fraunhofer/aisec/cpg/passes/EvaluationOrderGraphPass*.class</exclude>
+                    <exclude>com/github/javaparser/symbolsolver/javaparsermodel/TypeExtractor*.class</exclude>
                 </excludes>
             </unpackOptions>
         </dependencySet>
@@ -41,6 +43,7 @@
             <excludes>
                 <exclude>de.fraunhofer.aisec:cpg-core</exclude>
                 <exclude>de.fraunhofer.aisec:cpg-language-java</exclude>
+                <exclude>com.github.javaparser:javaparser-symbol-solver-core</exclude>
             </excludes>
         </dependencySet>
     </dependencySets>

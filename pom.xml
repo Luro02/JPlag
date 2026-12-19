@@ -617,6 +617,10 @@
                                 <file>spotless.importorder</file>
                             </importOrder>
                             <removeUnusedImports/>
+                            <excludes>
+                                <!-- Patched copies of JavaParser classes keep the upstream formatting -->
+                                <exclude>src/main/java/com/github/javaparser/**</exclude>
+                            </excludes>
                         </java>
                         <pom>
                             <sortPom>
@@ -652,7 +656,7 @@
                             <sourceDirectory>${project.build.testSourceDirectory}</sourceDirectory>
                         </sourceDirectories>
                         <excludeGeneratedSources>true</excludeGeneratedSources>
-                        <excludes>**/grammar/**/*.java</excludes>
+                        <excludes>**/grammar/**/*.java,com/github/javaparser/**/*.java</excludes>
                         <consoleOutput>true</consoleOutput>
                         <failsOnError>true</failsOnError>
                         <linkXRef>false</linkXRef>

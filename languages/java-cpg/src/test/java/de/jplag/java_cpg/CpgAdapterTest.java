@@ -1,17 +1,23 @@
 package de.jplag.java_cpg;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import de.fraunhofer.aisec.cpg.graph.expressions.Call;
+import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker;
+
 /**
- * Tests for the lifecycle of the graphs that {@link CpgAdapter} builds.
+ * Tests for the graphs that {@link CpgAdapter} builds.
  */
 class CpgAdapterTest {
     private static final int COLLECTION_ATTEMPTS = 50;
@@ -43,5 +49,30 @@ class CpgAdapterTest {
         }
 
         assertNull(graph.get(), "The translation result is still reachable after it was dropped");
+    }
+
+    /**
+     * The superclass of an enum or a record is implicit. JavaParser 3.28.1 cannot resolve {@code super} there
+     * (javaparser/javaparser#5328), which leaves the call, and every call chained onto it, with an unknown type.
+     * @param directory temporary fixture directory
+     * @throws Exception if the fixture cannot be written or parsed
+     */
+    @Test
+    void superCallsInEnumsAndRecordsHaveAType(@TempDir Path directory) throws Exception {
+        Path file = directory.resolve("Card.java");
+        Files.writeString(file, """
+                enum Card {
+                    ACE;
+                    String label() { return super.name().trim(); }
+                }
+                record Point(int x) {
+                    int hash() { return super.hashCode(); }
+                }
+                """);
+        var graph = new CpgAdapter().translate(Set.of(file));
+
+        var types = SubgraphWalker.INSTANCE.flattenAST(graph, node -> false).stream().filter(Call.class::isInstance).map(Call.class::cast)
+                .collect(Collectors.toMap(call -> call.getName().getLocalName(), call -> call.getType().getTypeName()));
+        assertEquals(Map.of("name", "java.lang.String", "trim", "java.lang.String", "hashCode", "int"), types);
     }
 }
