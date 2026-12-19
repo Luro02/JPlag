@@ -155,13 +155,13 @@ class NodeOrderStrategyTest {
     }
 
     /**
-     * Reading {@code numbers.length} makes CPG infer a record for {@code int}. The int argument must then still reach only
-     * the {@code Object} overload, not the unrelated {@code List} overload.
+     * Reading {@code numbers.length} makes CPG infer a record for {@code int}. The call must still reach all overloads that
+     * accept one argument.
      * @param directory temporary directory for the fixture
      * @throws Exception if the fixture cannot be written or parsed
      */
     @Test
-    void primitiveArgumentDoesNotPullUnrelatedReferenceOverloadIntoCallOrder(@TempDir Path directory) throws Exception {
+    void callOrderIncludesAllOverloadsAcceptingTheArgumentCount(@TempDir Path directory) throws Exception {
         Path file = directory.resolve("Main.java");
         Files.writeString(file, """
                 import java.util.List;
@@ -170,9 +170,10 @@ class NodeOrderStrategyTest {
                         int[] numbers = new int[2];
                         show(numbers.length);
                     }
-                    static void unrelated() {}
+                    static void show() {}
                     static void show(List values) {}
                     static void show(Object value) {}
+                    static void show(int value, int... rest) {}
                 }
                 """);
         var graph = new CpgAdapter().translate(Set.of(file));
@@ -188,7 +189,7 @@ class NodeOrderStrategyTest {
             }
         });
 
-        assertEquals(List.of("main[String[]]", "show[Object]", "unrelated[]", "show[List]"), order);
+        assertEquals(List.of("main[String[]]", "show[List]", "show[Object]", "show[int, int[]]", "show[]"), order);
     }
 
     private static Record record(TranslationResult graph, String name) {

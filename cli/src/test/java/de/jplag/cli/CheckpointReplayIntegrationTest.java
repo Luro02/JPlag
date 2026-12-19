@@ -1,6 +1,8 @@
 package de.jplag.cli;
 
+import static de.jplag.java_cpg.token.CpgTokenType.METHOD_DECL_BEGIN;
 import static de.jplag.java_cpg.transformation.TransformationRepository.forStatementToWhileStatement;
+import static de.jplag.java_cpg.transformation.TransformationRepository.removeAssertion;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,10 +21,79 @@ import de.jplag.Token;
 import de.jplag.analysis.CheckpointComparison;
 import de.jplag.analysis.Correspondence;
 import de.jplag.analysis.NormalizationAnalysisOptions;
+import de.jplag.analysis.delta.DeltaRecorder;
 import de.jplag.java_cpg.JavaCpgLanguage;
 import de.jplag.options.JPlagOptions;
 
 class CheckpointReplayIntegrationTest {
+    @Test
+    void resolvingArrayArgumentsDoesNotMoveMethodsBetweenCheckpoints(@TempDir Path root) throws Exception {
+        Path file = Files.writeString(root.resolve("Matrix.java"), """
+                class Matrix {
+                    public static void main(String[] args) {
+                        int[][] matrix = new int[1][1];
+                        trace(matrix);
+                    }
+                    static void unused() {}
+                    static void trace(int[][] matrix) {}
+                }
+                """);
+        assertStableMethodOrder(file, List.of(2, 7, 6));
+    }
+
+    @Test
+    void resolvingLibraryCallDoesNotMoveLocalMethodWithSameName(@TempDir Path root) throws Exception {
+        Path file = Files.writeString(root.resolve("Main.java"), """
+                import java.util.ArrayList;
+                import java.util.List;
+                class Main {
+                    public static void main(String[] args) {
+                        List<String> list = new ArrayList<>();
+                        list.add("x");
+                    }
+                    static void unused() {}
+                    static void add(String value) {}
+                }
+                """);
+        assertStableMethodOrder(file, List.of(4, 9, 8));
+    }
+
+    private static void assertStableMethodOrder(Path file, List<Integer> expectedLines) throws Exception {
+        var language = new JavaCpgLanguage().withNormalizations(List.of());
+        var recorder = new DeltaRecorder();
+        var tokens = language.parse(Set.of(file), true, recorder);
+        var history = recorder.complete(tokens);
+
+        assertEquals(expectedLines, methodLines(history.baseline()));
+        assertTrue(history.entries().isEmpty());
+    }
+
+    @Test
+    void removingAnAssertionMovesTheMethodCalledOnlyFromThatAssertion(@TempDir Path root) throws Exception {
+        Path file = Files.writeString(root.resolve("Main.java"), """
+                class Main {
+                    public static void main(String[] args) {
+                        assert check();
+                        work();
+                    }
+                    static void work() {}
+                    static boolean check() { return true; }
+                }
+                """);
+        var language = new JavaCpgLanguage().withNormalizations(List.of(removeAssertion));
+        var recorder = new DeltaRecorder();
+        var tokens = language.parse(Set.of(file), true, recorder);
+        var checkpoints = recorder.complete(tokens).checkpoints();
+
+        assertEquals(List.of(2, 7, 6), methodLines(checkpoints.getFirst().tokens()));
+        assertEquals(removeAssertion.name(), checkpoints.getLast().completedScope());
+        assertEquals(List.of(2, 6, 7), methodLines(checkpoints.getLast().tokens()));
+    }
+
+    private static List<Integer> methodLines(List<Token> tokens) {
+        return tokens.stream().filter(token -> token.getType() == METHOD_DECL_BEGIN).map(Token::getStartLine).toList();
+    }
+
     @Test
     void replayReproducesComparisonsBeforeAndAfterLoopNormalization(@TempDir Path root) throws Exception {
         String program = """
