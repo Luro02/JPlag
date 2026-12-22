@@ -5,6 +5,7 @@ import static de.jplag.java.JavaTokenType.J_ASSIGN;
 import static de.jplag.java.JavaTokenType.J_BREAK;
 import static de.jplag.java.JavaTokenType.J_CONTINUE;
 import static de.jplag.java.JavaTokenType.J_RETURN;
+import static de.jplag.java.JavaTokenType.J_THROW;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doReturn;
@@ -21,6 +22,7 @@ import de.jplag.Normalization;
 import de.jplag.Submission;
 import de.jplag.Token;
 import de.jplag.TokenType;
+import de.jplag.analysis.Correspondence;
 import de.jplag.analysis.delta.DeltaRecorder;
 import de.jplag.analysis.history.NormalizationHistory;
 import de.jplag.comparison.GreedyStringTiling;
@@ -34,6 +36,7 @@ import de.jplag.options.JPlagOptions;
 class RecordedRunAttributionTest {
     private static final Normalization FIRST = () -> "first";
     private static final Normalization SECOND = () -> "second";
+    private static final Normalization THIRD = () -> "third";
 
     private final JPlagOptions options = new JPlagOptions(new JavaLanguage(), Set.of(), Set.of()).withMinimumTokenMatch(3);
 
@@ -41,9 +44,30 @@ class RecordedRunAttributionTest {
     private final Token b = token("b", J_RETURN);
     private final Token c = token("c", J_BREAK);
     private final Token x = token("x", J_CONTINUE);
+    private final Token y = token("y", J_THROW);
     private final Token end = token("end", FILE_END);
 
     private final List<Token> other = List.of(token("a'", J_ASSIGN), token("b'", J_RETURN), token("c'", J_BREAK), token("end'", FILE_END));
+    private final Correspondence pairA = new Correspondence("a", "a'");
+    private final Correspondence pairB = new Correspondence("b", "b'");
+    private final Correspondence pairC = new Correspondence("c", "c'");
+
+    @Test
+    void selectionGainNamesOnlyTheStepThatCompletesTheMatch() {
+        var trace = trace(List.of(a, x, b, y, c, end), change(FIRST, a, b, y, c, end), change(SECOND, a, b, c, end));
+        var result = new SelectionGain().attribute(trace);
+
+        assertEquals(Set.of(SECOND), result.normalizationsFor(pairA));
+        assertEquals(Set.of(SECOND), result.normalizationsFor(pairB));
+        assertEquals(Set.of(SECOND), result.normalizationsFor(pairC));
+    }
+
+    @Test
+    void pairThatIsLostAndRegainedIsAttributedToBothGains() {
+        var trace = trace(List.of(a, b, x, c, end), change(FIRST, a, b, c, end), change(SECOND, a, b, y, c, end), change(THIRD, a, b, c, end));
+
+        assertEquals(Set.of(FIRST, THIRD), new SelectionGain().attribute(trace).normalizationsFor(pairA));
+    }
 
     @Test
     void stepsPairEachNormalizationWithTheStatesAroundIt() {
