@@ -1,0 +1,115 @@
+package de.jplag.analysis.attribution;
+
+import static de.jplag.SharedTokenType.FILE_END;
+import static de.jplag.java.JavaTokenType.J_ASSIGN;
+import static de.jplag.java.JavaTokenType.J_BREAK;
+import static de.jplag.java.JavaTokenType.J_CONTINUE;
+import static de.jplag.java.JavaTokenType.J_RETURN;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+
+import de.jplag.Normalization;
+import de.jplag.Submission;
+import de.jplag.Token;
+import de.jplag.TokenType;
+import de.jplag.analysis.delta.DeltaRecorder;
+import de.jplag.analysis.history.NormalizationHistory;
+import de.jplag.comparison.GreedyStringTiling;
+import de.jplag.comparison.TokenSequenceMapper;
+import de.jplag.java.JavaLanguage;
+import de.jplag.options.JPlagOptions;
+
+/**
+ * Tests the attribution methods that only need the recorded run.
+ */
+class RecordedRunAttributionTest {
+    private static final Normalization FIRST = () -> "first";
+    private static final Normalization SECOND = () -> "second";
+
+    private final JPlagOptions options = new JPlagOptions(new JavaLanguage(), Set.of(), Set.of()).withMinimumTokenMatch(3);
+
+    private final Token a = token("a", J_ASSIGN);
+    private final Token b = token("b", J_RETURN);
+    private final Token c = token("c", J_BREAK);
+    private final Token x = token("x", J_CONTINUE);
+    private final Token end = token("end", FILE_END);
+
+    private final List<Token> other = List.of(token("a'", J_ASSIGN), token("b'", J_RETURN), token("c'", J_BREAK), token("end'", FILE_END));
+
+    @Test
+    void stepsPairEachNormalizationWithTheStatesAroundIt() {
+        var trace = trace(List.of(a, x, b, end), change(FIRST, a, b, end), change(SECOND, a, b, end));
+        var steps = trace.steps();
+
+        assertEquals(List.of(FIRST, SECOND), steps.stream().map(NormalizationStep::normalization).toList());
+        assertEquals(List.of(a, x, b, end), steps.get(0).before().leftTokens());
+        assertEquals(List.of(a, b, end), steps.get(0).after().leftTokens());
+    }
+
+    @Test
+    void rejectedHistoryMakesStepsUnavailable() {
+        // The history ends with a different stream than the one that was compared.
+        var trace = trace(List.of(a, b, c, end), other, List.of(a, b, c, end), change(FIRST, a, b, x, end));
+
+        assertThrows(AttributionUnavailableException.class, trace::steps);
+    }
+
+    static Token token(String identity, TokenType type) {
+        var token = new Token(type, Path.of("Main.java"), 1, 1, 1, 2, 1);
+        token.assignIdentity(identity);
+        return token;
+    }
+
+    private static Submission submission(String name, List<Token> tokens) {
+        var submission = new Submission(name, Path.of(""), true, List.of(Path.of("Main.java")), new JavaLanguage());
+        submission.setTokenList(tokens);
+        return submission;
+    }
+
+    private static Change change(Normalization normalization, Token... tokens) {
+        return new Change(normalization, List.of(tokens));
+    }
+
+    // The compared left stream is the one after the last change.
+    private MatchingTrace trace(List<Token> baseline, Change... changes) {
+        return trace(baseline, other, changes[changes.length - 1].tokens(), changes);
+    }
+
+    /**
+     * Compares two submissions and records a history for both. The changes only affect the left submission.
+     */
+    private MatchingTrace trace(List<Token> baseline, List<Token> right, List<Token> compared, Change... changes) {
+        var leftRecorder = new DeltaRecorder();
+        var rightRecorder = new DeltaRecorder();
+        leftRecorder.initialize(() -> baseline);
+        rightRecorder.initialize(() -> right);
+        for (Change change : changes) {
+            leftRecorder.record(change.normalization(), change::tokens);
+            rightRecorder.record(change.normalization(), () -> right);
+        }
+
+        Submission leftSubmission = submissionWith("left", compared, leftRecorder.complete());
+        Submission rightSubmission = submissionWith("right", right, rightRecorder.complete());
+        var mapper = new TokenSequenceMapper(leftSubmission, rightSubmission);
+        var comparison = new GreedyStringTiling(options, mapper).compare(leftSubmission, rightSubmission);
+        return new CheckpointTrace(comparison, options);
+    }
+
+    private static Submission submissionWith(String name, List<Token> tokens, NormalizationHistory history) {
+        Submission submission = spy(submission(name, tokens));
+        doReturn(Optional.of(history)).when(submission).getNormalizationHistory();
+        return submission;
+    }
+
+    private record Change(Normalization normalization, List<Token> tokens) {
+    }
+}

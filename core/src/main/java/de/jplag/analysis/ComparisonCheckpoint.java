@@ -20,4 +20,21 @@ import de.jplag.Token;
  */
 public record ComparisonCheckpoint(Normalization normalization, List<Token> leftTokens, List<Token> rightTokens,
         Supplier<? extends Set<Correspondence>> selection, Supplier<? extends Map<Correspondence, LocalRun>> localRuns) {
+    /**
+     * @param pair a token pair of the original comparison
+     * @return whether the pair is matched at this checkpoint
+     */
+    public boolean matches(Correspondence pair) {
+        return selection.get().contains(pair);
+    }
+
+    /**
+     * @param pair a token pair of the original comparison
+     * @return the length of the local run containing the pair at this checkpoint, or 0 if the pair is in no run, for
+     * example because its tokens cannot be compared yet
+     */
+    public int runLength(Correspondence pair) {
+        LocalRun run = localRuns.get().get(pair);
+        return run == null ? 0 : run.length();
+    }
 }
