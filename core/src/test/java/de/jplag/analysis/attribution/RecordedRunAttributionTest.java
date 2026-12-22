@@ -6,6 +6,7 @@ import static de.jplag.java.JavaTokenType.J_BREAK;
 import static de.jplag.java.JavaTokenType.J_CONTINUE;
 import static de.jplag.java.JavaTokenType.J_RETURN;
 import static de.jplag.java.JavaTokenType.J_THROW;
+import static de.jplag.java.JavaTokenType.J_YIELD;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doReturn;
@@ -63,10 +64,40 @@ class RecordedRunAttributionTest {
     }
 
     @Test
+    void cappedRunGrowthNamesEveryStepThatLengthensTheShortRun() {
+        var trace = trace(List.of(a, x, b, y, c, end), change(FIRST, a, b, y, c, end), change(SECOND, a, b, c, end));
+        var result = new CappedRunGrowth().attribute(trace);
+
+        assertEquals(Set.of(FIRST, SECOND), result.normalizationsFor(pairA));
+        assertEquals(Set.of(FIRST, SECOND), result.normalizationsFor(pairB));
+        assertEquals(Set.of(SECOND), result.normalizationsFor(pairC));
+    }
+
+    @Test
     void pairThatIsLostAndRegainedIsAttributedToBothGains() {
         var trace = trace(List.of(a, b, x, c, end), change(FIRST, a, b, c, end), change(SECOND, a, b, y, c, end), change(THIRD, a, b, c, end));
 
         assertEquals(Set.of(FIRST, THIRD), new SelectionGain().attribute(trace).normalizationsFor(pairA));
+        assertEquals(Set.of(FIRST, THIRD), new CappedRunGrowth().attribute(trace).normalizationsFor(pairA));
+    }
+
+    @Test
+    void cappedRunGrowthIgnoresGrowthBeyondTheMinimumMatchLength() {
+        var longer = List.of(a, b, c, y, end);
+        var otherLonger = List.of(other.get(0), other.get(1), other.get(2), token("y'", J_THROW), other.get(3));
+        var trace = trace(List.of(a, b, c, x, y, end), otherLonger, longer, new Change(FIRST, longer));
+        var result = new CappedRunGrowth().attribute(trace);
+
+        assertEquals(Set.of(), result.normalizationsFor(pairA));
+        assertEquals(Set.of(FIRST), result.normalizationsFor(new Correspondence("y", "y'")));
+    }
+
+    @Test
+    void cappedRunGrowthCountsAPairThatIsNotComparableYetAsLengthZero() {
+        var retyped = token("c", J_YIELD);
+        var trace = trace(List.of(a, b, retyped, end), change(FIRST, a, b, c, end));
+
+        assertEquals(Set.of(FIRST), new CappedRunGrowth().attribute(trace).normalizationsFor(pairC));
     }
 
     @Test
