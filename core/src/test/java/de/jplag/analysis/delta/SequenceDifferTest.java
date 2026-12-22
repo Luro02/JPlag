@@ -22,8 +22,8 @@ import de.jplag.analysis.delta.operators.Delete;
 import de.jplag.analysis.delta.operators.Edit;
 import de.jplag.analysis.delta.operators.Insert;
 import de.jplag.analysis.delta.operators.Move;
-import de.jplag.analysis.delta.operators.Replace;
 import de.jplag.analysis.delta.operators.Swap;
+import de.jplag.analysis.delta.operators.Update;
 
 class SequenceDifferTest {
     private static final String MIXED_BEFORE = "P A B C D E F G S";
@@ -129,24 +129,23 @@ class SequenceDifferTest {
         }
 
         @ParameterizedTest
-        @CsvSource({"'A C','A B C',0,1", "'A B C','A C',1,0", "'A B C','A X C',1,1", "'A B C','A B:1 C',1,1"})
-        void confinesLocalEditsToChangedElements(String source, String target, int removed, int inserted) {
+        @CsvSource({"'A C','A B C',0,1,0", "'A B C','A C',1,0,0", "'A B C','A X C',1,1,0", "'A B C','A B:1 C',0,0,1"})
+        void confinesLocalEditsToChangedElements(String source, String target, int removed, int inserted, int retyped) {
             var delta = differ.diff(items(source), items(target));
 
             assertFalse(delta.edits().stream().anyMatch(SequenceDifferTest::isReordering));
-            assertEquals(new EditFootprint(removed, inserted), editFootprint(delta));
+            assertEquals(new EditFootprint(removed, inserted, retyped), editFootprint(delta));
         }
 
         @Test
-        void combinesAdjacentInsertionAndValueChangeIntoOneEdit() {
-            var before = items("A B C");
-            var after = items("A X B:1 C");
+        void recordsATypeChangeOfAMovedElementAsSuch() {
+            var before = items("A B C D");
+            var after = items("B C D A:1");
 
             var delta = differ.diff(before, after);
 
-            assertStream(after, delta.apply(before), "Adjacent insertion and value change");
-            assertEquals(1, delta.edits().size());
-            assertEquals(new EditFootprint(1, 2), editFootprint(delta));
+            assertStream(after, delta.apply(before), "Type change and move");
+            assertEquals(new EditFootprint(0, 0, 1), editFootprint(delta));
         }
 
         @Test
@@ -160,7 +159,7 @@ class SequenceDifferTest {
             var delta = differ.diff(before, List.copyOf(after));
 
             assertFalse(delta.edits().stream().anyMatch(SequenceDifferTest::isReordering));
-            assertEquals(new EditFootprint(2, 2), editFootprint(delta));
+            assertEquals(new EditFootprint(1, 1, 1), editFootprint(delta));
         }
 
         @ParameterizedTest
@@ -184,7 +183,7 @@ class SequenceDifferTest {
             var delta = differ.diff(items(MIXED_BEFORE), items(MIXED_AFTER));
 
             assertTrue(delta.edits().stream().anyMatch(SequenceDifferTest::isReordering));
-            assertEquals(new EditFootprint(2, 2), editFootprint(delta));
+            assertEquals(new EditFootprint(1, 1, 1), editFootprint(delta));
         }
 
         @ParameterizedTest
@@ -200,7 +199,7 @@ class SequenceDifferTest {
         void keepsUnchangedOccurrencesBetweenMatchingNeighbors(String source, String target) {
             var delta = differ.diff(items(source), items(target));
 
-            assertEquals(new EditFootprint(2, 2), editFootprint(delta));
+            assertEquals(new EditFootprint(1, 1, 1), editFootprint(delta));
         }
 
         @ParameterizedTest
@@ -242,17 +241,17 @@ class SequenceDifferTest {
     private static EditFootprint editFootprint(Delta<Occurrence> delta) {
         int removed = 0;
         int inserted = 0;
+        int retyped = 0;
         for (var edit : delta.edits()) {
-            if (edit instanceof Replace<?> replacement) {
-                removed += replacement.range().length();
-                inserted += replacement.replacement().size();
-            } else if (edit instanceof Delete<?> deletion) {
+            if (edit instanceof Delete<?> deletion) {
                 removed += deletion.range().length();
             } else if (edit instanceof Insert<?> insertion) {
                 inserted += insertion.elements().size();
+            } else if (edit instanceof Update<?>) {
+                retyped++;
             }
         }
-        return new EditFootprint(removed, inserted);
+        return new EditFootprint(removed, inserted, retyped);
     }
 
     private static List<Occurrence> items(String sequence) {
@@ -269,6 +268,6 @@ class SequenceDifferTest {
     private record Occurrence(String identity, int value) {
     }
 
-    private record EditFootprint(int removed, int inserted) {
+    private record EditFootprint(int removed, int inserted, int retyped) {
     }
 }

@@ -11,8 +11,8 @@ import de.jplag.analysis.delta.operators.Edit;
 import de.jplag.analysis.delta.operators.Insert;
 import de.jplag.analysis.delta.operators.Move;
 import de.jplag.analysis.delta.operators.Permute;
-import de.jplag.analysis.delta.operators.Replace;
 import de.jplag.analysis.delta.operators.Swap;
+import de.jplag.analysis.delta.operators.Update;
 
 /**
  * Ordered edits between two versions of a sequence.
@@ -48,7 +48,7 @@ public record Delta<T>(List<? extends Edit<T>> edits) {
             switch (edit) {
                 case Insert(var position, var elements) -> result.addAll(position, elements);
                 case Delete(var range) -> result.subList(range.start(), range.end()).clear();
-                case Replace(var range, var replacement) -> replace(result, range, replacement);
+                case Update(var position, var element) -> result.set(position, element);
                 case Move(Range(var start, var end), var destination) -> {
                     var moved = new ArrayList<>(result.subList(start, end));
                     result.subList(start, end).clear();
