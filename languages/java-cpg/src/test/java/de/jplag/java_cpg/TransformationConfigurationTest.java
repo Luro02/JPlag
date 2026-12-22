@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Executors;
@@ -52,7 +53,11 @@ class TransformationConfigurationTest {
     }
 
     private List<TokenType> tokens(JavaCpgLanguage language, Path source, boolean normalize) throws Exception {
-        return language.parse(Set.of(source), normalize).stream().map(token -> token.getType()).toList();
+        return tokens(language, Set.of(source), normalize);
+    }
+
+    private List<TokenType> tokens(JavaCpgLanguage language, Set<Path> sources, boolean normalize) throws Exception {
+        return language.parse(sources, normalize).stream().map(token -> token.getType()).toList();
     }
 
     private Path loop() throws Exception {
@@ -412,6 +417,48 @@ class TransformationConfigurationTest {
         var language = new JavaCpgLanguage().withNormalizations(List.of(removeEmptyRecord));
 
         assertEquals(List.of(FILE_END), tokens(language, file, true));
+    }
+
+    @Test
+    void emptyRecordRemovalKeepsClassWithOnlyConstructor() throws Exception {
+        Path file = directory.resolve("Constructed.java");
+        Files.writeString(file, "package example; class Constructed { Constructed(int value) { System.out.println(value); } }");
+        var language = new JavaCpgLanguage().withNormalizations(List.of(removeEmptyRecord));
+
+        assertTrue(tokens(language, file, true).contains(RECORD_DECL_BEGIN));
+    }
+
+    @Test
+    void emptyRecordRemovalKeepsClassWithOnlyNestedClass() throws Exception {
+        Path file = directory.resolve("Outer.java");
+        Files.writeString(file, "package example; class Outer { static class Inner { } }");
+        var language = new JavaCpgLanguage().withNormalizations(List.of(removeEmptyRecord));
+
+        assertTrue(tokens(language, file, true).contains(RECORD_DECL_BEGIN));
+    }
+
+    @Test
+    void emptyRecordRemovalKeepsClassWithOnlyInitializer() throws Exception {
+        Path file = directory.resolve("Initialized.java");
+        Files.writeString(file, "package example; class Initialized { static { System.out.println(1); } }");
+        var language = new JavaCpgLanguage().withNormalizations(List.of(removeEmptyRecord));
+
+        assertTrue(tokens(language, file, true).contains(RECORD_DECL_BEGIN));
+    }
+
+    @Test
+    void emptyRecordRemovalDoesNotDependOnFileOrder() throws Exception {
+        var language = new JavaCpgLanguage().withNormalizations(List.of(removeEmptyRecord));
+        String caller = "package example; class ASync { void run() { try { work(); } catch (LoadError e) { "
+                + "System.out.println(e.getMessage()); } } void work() throws LoadError { } }";
+        Path callerFirst = Files.writeString(directory.resolve("ASync.java"), caller);
+        Path callerLast = Files.writeString(directory.resolve("ZSync.java"), caller);
+        Path loadError = Files.writeString(directory.resolve("LoadError.java"), "package example; class LoadError extends Exception {}");
+
+        var firstOrder = tokens(language, Set.of(callerFirst, loadError), true);
+        var lastOrder = tokens(language, Set.of(callerLast, loadError), true);
+        assertEquals(1, Collections.frequency(firstOrder, RECORD_DECL_BEGIN));
+        assertEquals(1, Collections.frequency(lastOrder, RECORD_DECL_BEGIN));
     }
 
     @Test

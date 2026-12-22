@@ -243,6 +243,16 @@ public class Edges {
      */
     public static final CpgMultiEdge<Record, Constructor> RECORD_DECLARATION__CONSTRUCTORS = CpgMultiEdge.astValued(Record::getConstructorEdges);
     /**
+     * An edge from a record declaration to all of its declarations: fields, methods, constructors, nested records and
+     * templates. Its targets are assembled from those child lists on each access, so changing the returned list does not
+     * change the record.
+     */
+    public static final CpgMultiEdge<Record, Declaration> RECORD_DECLARATION__DECLARATIONS = CpgMultiEdge.nodeValued(Record::getDeclarations);
+    /**
+     * An edge from a record declaration to its statements, such as initializer blocks.
+     */
+    public static final CpgMultiEdge<Record, Expression> RECORD_DECLARATION__STATEMENTS = CpgMultiEdge.astValued(Record::getStatementEdges);
+    /**
      * An edge from a reference to its refers to.
      */
     public static final CpgEdge<Reference, Declaration> REFERENCE__REFERS_TO = new CpgEdge<>(Reference::getRefersTo, Reference::setRefersTo,

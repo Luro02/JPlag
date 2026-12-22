@@ -169,6 +169,19 @@ public class PatternUtil {
     }
 
     /**
+     * Creates a {@link Predicate} that checks if every target of the 1:n relation satisfies the given predicate. A relation
+     * without targets satisfies it trivially.
+     * @param edge the 1:n edge
+     * @param predicate the condition each target must satisfy
+     * @param <T> the source node type
+     * @param <R> the target node type
+     * @return the predicate
+     */
+    public static <T extends Node, R extends Node> Predicate<T> allElements(CpgMultiEdge<T, R> edge, Predicate<? super R> predicate) {
+        return t -> edge.getAllTargets(t).stream().allMatch(predicate);
+    }
+
+    /**
      * Creates a {@link Predicate} that checks if the property value is contained in the list of values given.
      * @param getter a function to get the property value
      * @param acceptedValues a list of accepted values

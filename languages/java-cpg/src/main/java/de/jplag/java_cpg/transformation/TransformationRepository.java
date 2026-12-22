@@ -76,9 +76,11 @@ import static de.jplag.java_cpg.transformation.matching.edges.Edges.NAMESPACE_DE
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.NODE__LOCATION;
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.NODE__NAME;
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.RECORD_DECLARATION__CONSTRUCTORS;
+import static de.jplag.java_cpg.transformation.matching.edges.Edges.RECORD_DECLARATION__DECLARATIONS;
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.RECORD_DECLARATION__FIELDS;
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.RECORD_DECLARATION__METHODS;
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.RECORD_DECLARATION__NAME;
+import static de.jplag.java_cpg.transformation.matching.edges.Edges.RECORD_DECLARATION__STATEMENTS;
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.REFERENCE__REFERS_TO;
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.RETURN_STATEMENT__RETURN_VALUES;
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.TRANSLATION_UNIT__DECLARATIONS;
@@ -90,6 +92,7 @@ import static de.jplag.java_cpg.transformation.matching.edges.Edges.VARIABLE_DEC
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.VARIABLE_DECLARATION__SCOPE_OWNER;
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.WHILE_STATEMENT__CONDITION;
 import static de.jplag.java_cpg.transformation.matching.edges.Edges.WHILE_STATEMENT__STATEMENT;
+import static de.jplag.java_cpg.transformation.matching.pattern.PatternUtil.allElements;
 import static de.jplag.java_cpg.transformation.matching.pattern.PatternUtil.attributeContains;
 import static de.jplag.java_cpg.transformation.matching.pattern.PatternUtil.attributeEquals;
 import static de.jplag.java_cpg.transformation.matching.pattern.PatternUtil.attributeToStringEquals;
@@ -654,7 +657,8 @@ public class TransformationRepository {
     }
 
     /**
-     * Creates a {@link GraphTransformation} that removes record declarations without fields, methods or enum entries.
+     * Creates a {@link GraphTransformation} that removes record declarations without enum entries, initializer blocks or
+     * members written in the source. Members that CPG only inferred do not count.
      * @return the graph transformation
      */
     private static GraphTransformation removeEmptyRecord() {
@@ -663,7 +667,8 @@ public class TransformationRepository {
             public SimpleGraphPattern<Namespace> build() {
                 return create(Namespace.class, CONTAINING_FILE,
                         related1ToN(NAMESPACE_DECLARATION__DECLARATIONS, Record.class, EMPTY_RECORD, setRepresentingNode(),
-                                property(nElements(RECORD_DECLARATION__FIELDS, 0)), property(nElements(RECORD_DECLARATION__METHODS, 0)),
+                                property(nElements(RECORD_DECLARATION__STATEMENTS, 0)),
+                                property(allElements(RECORD_DECLARATION__DECLARATIONS, attributeEquals(NODE__LOCATION, null))),
                                 property(record -> !(record instanceof Enumeration enumDeclaration) || enumDeclaration.getEntries().isEmpty())));
             }
         }.build();
