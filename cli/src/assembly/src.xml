@@ -31,6 +31,8 @@
                     <exclude>de/fraunhofer/aisec/cpg/graph/expressions/Break*.class</exclude>
                     <exclude>de/fraunhofer/aisec/cpg/passes/DFGPass*.class</exclude>
                     <exclude>de/fraunhofer/aisec/cpg/passes/EvaluationOrderGraphPass*.class</exclude>
+                    <exclude>de/fraunhofer/aisec/cpg/passes/ImportResolver*.class</exclude>
+                    <exclude>de/fraunhofer/aisec/cpg/passes/ImportDependencies*.class</exclude>
                     <exclude>com/github/javaparser/symbolsolver/javaparsermodel/TypeExtractor*.class</exclude>
                 </excludes>
             </unpackOptions>
