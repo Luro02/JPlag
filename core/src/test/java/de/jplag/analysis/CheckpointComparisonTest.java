@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -55,49 +56,49 @@ class CheckpointComparisonTest {
         assertEquals("right", comparison.compareAt(0).firstSubmission().getName());
         assertEquals("left", comparison.compareAt(comparison.normalizationCount()).firstSubmission().getName());
 
-        var trace = comparison.analyze();
-        assertTrue(trace.getFirst().selection().contains(new Correspondence("a", "x")));
-        assertEquals(trace.getLast().selection(), trace.getFirst().selection());
-        assertEquals(trace.getLast().localRuns(), trace.getFirst().localRuns());
+        var trace = checkpoints(comparison);
+        assertTrue(trace.getFirst().selection().get().contains(new Correspondence("a", "x")));
+        assertEquals(trace.getLast().selection().get(), trace.getFirst().selection().get());
+        assertEquals(trace.getLast().localRuns().get(), trace.getFirst().localRuns().get());
     }
 
     @Test
     void typeChangeMakesAnExistingRunLongEnoughForGst() {
         var before = List.of(a, b, token("c", J_RETURN), end);
-        var trace = comparison(history(before, left), history(right, right)).analyze();
+        var trace = checkpoints(comparison(history(before, left), history(right, right)));
         var first = new Correspondence("a", "x");
         var last = new Correspondence("c", "z");
 
-        assertTrue(trace.getFirst().selection().isEmpty());
-        assertEquals(new LocalRun(first, new Correspondence("b", "y"), 2), trace.getFirst().localRuns().get(first));
-        assertFalse(trace.getFirst().localRuns().containsKey(last));
-        assertTrue(trace.getLast().selection().contains(last));
-        assertEquals(new LocalRun(first, last, 3), trace.getLast().localRuns().get(first));
+        assertTrue(trace.getFirst().selection().get().isEmpty());
+        assertEquals(new LocalRun(first, new Correspondence("b", "y"), 2), trace.getFirst().localRuns().get().get(first));
+        assertFalse(trace.getFirst().localRuns().get().containsKey(last));
+        assertTrue(trace.getLast().selection().get().contains(last));
+        assertEquals(new LocalRun(first, last, 3), trace.getLast().localRuns().get().get(first));
     }
 
     @Test
     void removingACompetingTileChangesPartnersWithoutGrowingTheLocalRun() {
         var before = new ArrayList<>(List.of(token("i", J_ASSIGN), token("j", J_ASSIGN), token("k", J_ASSIGN), token("separator", J_RETURN)));
         before.addAll(right);
-        var trace = comparison(history(left, left), history(before, right)).analyze();
+        var trace = checkpoints(comparison(history(left, left), history(before, right)));
         var pair = new Correspondence("a", "x");
 
-        assertTrue(trace.getFirst().selection().contains(new Correspondence("a", "i")));
-        assertTrue(trace.getLast().selection().contains(pair));
-        assertEquals(3, trace.getFirst().localRuns().get(pair).length());
-        assertEquals(trace.getFirst().localRuns(), trace.getLast().localRuns());
+        assertTrue(trace.getFirst().selection().get().contains(new Correspondence("a", "i")));
+        assertTrue(trace.getLast().selection().get().contains(pair));
+        assertEquals(3, trace.getFirst().localRuns().get().get(pair).length());
+        assertEquals(trace.getFirst().localRuns().get(), trace.getLast().localRuns().get());
     }
 
     @Test
     void shiftingOnlyOneStreamChangesRunEndpointsAtConstantLength() {
-        var trace = comparison(history(List.of(a, b, end), List.of(b, c, end), left), history(right, right, right)).analyze();
+        var trace = checkpoints(comparison(history(List.of(a, b, end), List.of(b, c, end), left), history(right, right, right)));
         var middle = new Correspondence("b", "y");
         var start = new Correspondence("a", "x");
 
-        assertEquals(new LocalRun(start, middle, 2), trace.getFirst().localRuns().get(middle));
-        assertEquals(new LocalRun(middle, new Correspondence("c", "z"), 2), trace.get(1).localRuns().get(middle));
-        assertFalse(trace.get(1).localRuns().containsKey(start));
-        assertTrue(trace.getLast().selection().contains(start));
+        assertEquals(new LocalRun(start, middle, 2), trace.getFirst().localRuns().get().get(middle));
+        assertEquals(new LocalRun(middle, new Correspondence("c", "z"), 2), trace.get(1).localRuns().get().get(middle));
+        assertFalse(trace.get(1).localRuns().get().containsKey(start));
+        assertTrue(trace.getLast().selection().get().contains(start));
     }
 
     @Test
@@ -109,36 +110,36 @@ class CheckpointComparisonTest {
         setHistories(new NormalizationHistory(left, List.of(first, last)), new NormalizationHistory(right, List.of(first, last)));
         var comparison = new CheckpointComparison(noMatches, options);
 
-        var trace = comparison.analyze();
+        var trace = checkpoints(comparison);
         assertEquals(3, trace.size());
-        assertFalse(trace.getFirst().selection().isEmpty());
+        assertFalse(trace.getFirst().selection().get().isEmpty());
         assertEquals(inline, trace.get(1).normalization());
-        assertEquals(trace.getFirst().selection(), trace.get(1).selection());
+        assertEquals(trace.getFirst().selection().get(), trace.get(1).selection().get());
         assertEquals(move, trace.getLast().normalization());
-        assertTrue(trace.getLast().selection().isEmpty());
+        assertTrue(trace.getLast().selection().get().isEmpty());
         assertFalse(comparison.compareAt(comparison.normalizationCount()).matches().isEmpty());
     }
 
     @Test
     void noNormalizationsProducesOneBaselineObservation() {
-        var trace = comparison(history(left), history(right)).analyze();
+        var trace = checkpoints(comparison(history(left), history(right)));
 
         assertEquals(1, trace.size());
         var baseline = trace.getFirst();
         assertNull(baseline.normalization());
-        assertEquals(3, baseline.selection().size());
-        assertEquals(baseline.selection(), baseline.localRuns().keySet());
+        assertEquals(3, baseline.selection().get().size());
+        assertEquals(baseline.selection().get(), baseline.localRuns().get().keySet());
     }
 
     @Test
     void noFinalMatchesStillRetainsEarlierSelection() {
         var empty = List.of(right.getLast());
         rightSubmission.setTokenList(empty);
-        var trace = comparison(history(left, left), history(right, empty)).analyze();
+        var trace = checkpoints(comparison(history(left, left), history(right, empty)));
 
-        assertEquals(3, trace.getFirst().selection().size());
-        assertTrue(trace.getLast().selection().isEmpty());
-        assertTrue(trace.stream().allMatch(observation -> observation.localRuns().isEmpty()));
+        assertEquals(3, trace.getFirst().selection().get().size());
+        assertTrue(trace.getLast().selection().get().isEmpty());
+        assertTrue(trace.stream().allMatch(observation -> observation.localRuns().get().isEmpty()));
     }
 
     @Test
@@ -164,6 +165,10 @@ class CheckpointComparisonTest {
 
         setHistories(leftHistory, rightHistory);
         assertThrows(IllegalArgumentException.class, () -> new CheckpointComparison(noMatches, options));
+    }
+
+    private static List<ComparisonCheckpoint> checkpoints(CheckpointComparison comparison) {
+        return IntStream.rangeClosed(0, comparison.normalizationCount()).mapToObj(comparison::checkpoint).toList();
     }
 
     private CheckpointComparison comparison(NormalizationHistory leftHistory, NormalizationHistory rightHistory) {

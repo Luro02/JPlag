@@ -125,14 +125,13 @@ class CheckpointReplayIntegrationTest {
         var off = JPlag.runConfiguration(offOptions).getAllComparisons().getFirst();
         assertSameComparison(off, comparison.compareAt(0));
 
-        var trace = comparison.analyze();
-        assertEquals(2, trace.size());
-        var before = trace.getFirst();
-        var after = trace.getLast();
+        assertEquals(1, comparison.normalizationCount());
+        var before = comparison.checkpoint(0);
+        var after = comparison.checkpoint(1);
         assertEquals(forStatementToWhileStatement, after.normalization());
-        assertEquals(Correspondence.fromComparison(expected), after.selection());
-        assertEquals(after.selection(), after.localRuns().keySet());
-        assertTrue(after.selection().stream().anyMatch(pair -> !before.selection().contains(pair)));
+        assertEquals(Correspondence.fromComparison(expected), after.selection().get());
+        assertEquals(after.selection().get(), after.localRuns().get().keySet());
+        assertTrue(after.selection().get().stream().anyMatch(pair -> !before.selection().get().contains(pair)));
     }
 
     private static void writeSubmission(Path root, String name, String program) throws IOException {
