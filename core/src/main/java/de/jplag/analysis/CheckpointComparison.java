@@ -1,7 +1,9 @@
 package de.jplag.analysis;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -22,6 +24,8 @@ public final class CheckpointComparison {
     private final JPlagComparison production;
     private final JPlagOptions options;
     private final List<AlignedCheckpoint> checkpoints;
+    private final Map<Integer, Set<Correspondence>> selections;
+    private final Map<Integer, Map<Correspondence, LocalRun>> localRuns;
 
     /**
      * Replays both submissions' normalization histories to reconstruct their token streams after each normalization.
@@ -38,6 +42,8 @@ public final class CheckpointComparison {
 
         this.production = production;
         this.options = options;
+        this.selections = new HashMap<>();
+        this.localRuns = new HashMap<>();
 
         var left = checkpointsFor(production.firstSubmission());
         var right = checkpointsFor(production.secondSubmission());
@@ -101,24 +107,76 @@ public final class CheckpointComparison {
      * @return one observation for the baseline and each subsequent normalization, in execution order
      */
     public List<MatchingObservation> analyze() {
-        Set<Correspondence> finalSelection = Correspondence.fromComparison(production);
         List<MatchingObservation> observations = new ArrayList<>(checkpoints.size());
 
         for (int index = 0; index < checkpoints.size(); index++) {
-            var checkpoint = checkpoints.get(index);
-            // The final selection always comes from production, even when the last normalization made no edits.
-            if (index > 0 && index < normalizationCount() && checkpoint.unchangedFrom(checkpoints.get(index - 1))) {
-                var previous = observations.getLast();
-                observations.add(new MatchingObservation(checkpoint.normalization(), previous.selection(), previous.localRuns()));
-                continue;
-            }
-
-            var selection = index == normalizationCount() ? finalSelection : replay(checkpoint).selection();
-            var runs = new LocalRunAnalysis(checkpoint.left(), checkpoint.right()).analyze(finalSelection);
-            observations.add(new MatchingObservation(checkpoint.normalization(), selection, runs));
+            observations.add(new MatchingObservation(normalizationAt(index), selectionAt(index), localRunsAt(index)));
         }
 
         return List.copyOf(observations);
+    }
+
+    // TODO: reconsider these helper methods later
+
+    /**
+     * @param completedNormalizations the checkpoint, as in {@link #compareAt(int)}
+     * @return the normalization that ran last before the checkpoint, or null for the baseline
+     */
+    public Normalization normalizationAt(int completedNormalizations) {
+        return checkpoints.get(completedNormalizations).normalization();
+    }
+
+    /**
+     * Returns the token pairs matched at a checkpoint. The final checkpoint's pairs are those of the original comparison.
+     * @param completedNormalizations the checkpoint, as in {@link #compareAt(int)}
+     * @return all matched pairs, with the original comparison's first submission on the left
+     */
+    public Set<Correspondence> selectionAt(int completedNormalizations) {
+        // The final selection always comes from production, even when the last normalization made no edits.
+        if (completedNormalizations == normalizationCount()) {
+            return selections.computeIfAbsent(completedNormalizations, _ -> Correspondence.fromComparison(production));
+        }
+
+        return selections.computeIfAbsent(firstWithSameStreams(completedNormalizations), index -> replay(checkpoints.get(index)).selection());
+    }
+
+    /**
+     * Returns the local runs that pairs matched by the original comparison are part of at a checkpoint.
+     * @param completedNormalizations the checkpoint, as in {@link #compareAt(int)}
+     * @return each pair mapped to its run, omitting pairs that have no run at this checkpoint, see
+     * {@link LocalRunAnalysis#analyze(Set)}
+     */
+    public Map<Correspondence, LocalRun> localRunsAt(int completedNormalizations) {
+        return localRuns.computeIfAbsent(firstWithSameStreams(completedNormalizations), index -> {
+            var checkpoint = checkpoints.get(index);
+            return new LocalRunAnalysis(checkpoint.left(), checkpoint.right()).analyze(selectionAt(normalizationCount()));
+        });
+    }
+
+    /**
+     * @param completedNormalizations the checkpoint, as in {@link #compareAt(int)}
+     * @return the left submission's immutable token stream at the checkpoint
+     */
+    public List<Token> leftTokensAt(int completedNormalizations) {
+        return checkpoints.get(completedNormalizations).left();
+    }
+
+    /**
+     * @param completedNormalizations the checkpoint, as in {@link #compareAt(int)}
+     * @return the right submission's immutable token stream at the checkpoint
+     */
+    public List<Token> rightTokensAt(int completedNormalizations) {
+        return checkpoints.get(completedNormalizations).right();
+    }
+
+    // Checkpoints with unchanged streams share the cached evidence of the earliest of them.
+    private int firstWithSameStreams(int index) {
+        int position = index;
+
+        while (position > 0 && checkpoints.get(position).unchangedFrom(checkpoints.get(position - 1))) {
+            position -= 1;
+        }
+        return position;
     }
 
     /**
