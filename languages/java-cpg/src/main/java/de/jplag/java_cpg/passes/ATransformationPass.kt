@@ -34,13 +34,12 @@ abstract class ATransformationPass(ctx: TranslationContext) : TranslationResultP
             detector.loadGraph(t)
 
             if (transformation.phase() == OBLIGATORY) {
-                instantiate(transformation, detector) {}
+                instantiate(transformation, detector)
                 continue
             }
 
-            recorder.beginScope(transformation.name()) { ctx.tokenize(t) }
-            instantiate(transformation, detector) { recorder.capture { ctx.tokenize(t) } }
-            recorder.endScope()
+            instantiate(transformation, detector)
+            recorder.record(transformation) { ctx.tokenize(t) }
         }
 
     }
@@ -51,7 +50,7 @@ abstract class ATransformationPass(ctx: TranslationContext) : TranslationResultP
      * Applies the given transformation to all the matches that the detector can find.
      * @param <T> The concrete node type of the target node/GraphTransformation/Match
      */
-    private fun instantiate(transformation: GraphTransformation, detector: CpgIsomorphismDetector, afterApplication: () -> Unit) {
+    private fun instantiate(transformation: GraphTransformation, detector: CpgIsomorphismDetector) {
         val sourcePattern: GraphPattern = transformation.sourcePattern()
 
         var count = 0
@@ -69,7 +68,6 @@ abstract class ATransformationPass(ctx: TranslationContext) : TranslationResultP
                 if (detector.validateMatch(match, sourcePattern)) {
                     count++
                     transformation.apply(match, ctx, mutationContext)
-                    afterApplication()
                 } else {
                     invalidated = true
                 }

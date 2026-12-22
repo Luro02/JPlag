@@ -62,10 +62,10 @@ class CheckpointReplayIntegrationTest {
         var language = new JavaCpgLanguage().withNormalizations(List.of());
         var recorder = new DeltaRecorder();
         var tokens = language.parse(Set.of(file), true, recorder);
-        var history = recorder.complete(tokens);
+        var history = recorder.complete();
 
         assertEquals(expectedLines, methodLines(history.baseline()));
-        assertTrue(history.entries().isEmpty());
+        assertTrue(history.steps().isEmpty());
     }
 
     @Test
@@ -83,10 +83,10 @@ class CheckpointReplayIntegrationTest {
         var language = new JavaCpgLanguage().withNormalizations(List.of(removeAssertion));
         var recorder = new DeltaRecorder();
         var tokens = language.parse(Set.of(file), true, recorder);
-        var checkpoints = recorder.complete(tokens).checkpoints();
+        var checkpoints = recorder.complete().checkpoints();
 
         assertEquals(List.of(2, 7, 6), methodLines(checkpoints.getFirst().tokens()));
-        assertEquals(removeAssertion.name(), checkpoints.getLast().completedScope());
+        assertEquals(removeAssertion, checkpoints.getLast().normalization());
         assertEquals(List.of(2, 6, 7), methodLines(checkpoints.getLast().tokens()));
     }
 
@@ -119,7 +119,7 @@ class CheckpointReplayIntegrationTest {
         var expected = production.getAllComparisons().getFirst();
 
         var comparison = new CheckpointComparison(expected, options);
-        assertSameComparison(expected, comparison.compareAt(comparison.scopeCount()));
+        assertSameComparison(expected, comparison.compareAt(comparison.normalizationCount()));
 
         var offOptions = new JPlagOptions(language, Set.of(root), Set.of()).with().normalize(false).minimumTokenMatch(9).build();
         var off = JPlag.runConfiguration(offOptions).getAllComparisons().getFirst();
@@ -129,7 +129,7 @@ class CheckpointReplayIntegrationTest {
         assertEquals(2, trace.size());
         var before = trace.getFirst();
         var after = trace.getLast();
-        assertEquals(forStatementToWhileStatement.name(), after.completedScope());
+        assertEquals(forStatementToWhileStatement, after.normalization());
         assertEquals(Correspondence.fromComparison(expected), after.selection());
         assertEquals(after.selection(), after.localRuns().keySet());
         assertTrue(after.selection().stream().anyMatch(pair -> !before.selection().contains(pair)));

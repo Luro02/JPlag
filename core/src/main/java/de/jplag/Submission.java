@@ -220,10 +220,10 @@ public class Submission implements Comparable<Submission> {
     }
 
     /**
-     * Reuses recorded transformation names for the current comparison stream.
-     * @return the ordered names by token identity, or an empty map when no recording applies
+     * Reuses the recorded normalization effects for the current comparison stream.
+     * @return the ordered normalizations by token identity, or an empty map when no recording applies
      */
-    public synchronized Map<String, List<String>> getNormalizationEffects() {
+    public synchronized Map<String, List<Normalization>> getNormalizationEffects() {
         NormalizationHistory history = getNormalizationHistory().orElse(null);
         if (history == null) {
             return Map.of();
@@ -235,7 +235,7 @@ public class Submission implements Comparable<Submission> {
         return attributedStream.effects();
     }
 
-    private record AttributedStream(NormalizationHistory history, List<Token> tokens, Map<String, List<String>> effects) {
+    private record AttributedStream(NormalizationHistory history, List<Token> tokens, Map<String, List<Normalization>> effects) {
     }
 
     /**
@@ -332,7 +332,7 @@ public class Submission implements Comparable<Submission> {
 
         tokenList = Collections.unmodifiableList(tokenList);
         if (recorder != null) {
-            normalizationHistory = recorder.complete(tokenList);
+            normalizationHistory = recorder.complete();
         }
         state = VALID;
         return true;

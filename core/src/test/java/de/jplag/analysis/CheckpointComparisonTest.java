@@ -23,17 +23,19 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import de.jplag.JPlagComparison;
+import de.jplag.Normalization;
 import de.jplag.Submission;
 import de.jplag.Token;
+import de.jplag.analysis.delta.Delta;
 import de.jplag.analysis.delta.DeltaRecorder;
 import de.jplag.analysis.history.NormalizationHistory;
-import de.jplag.analysis.history.RecordedScope;
 import de.jplag.comparison.GreedyStringTiling;
 import de.jplag.comparison.TokenSequenceMapper;
 import de.jplag.java.JavaLanguage;
 import de.jplag.options.JPlagOptions;
 
 class CheckpointComparisonTest {
+    private static final Normalization NORMALIZE = () -> "normalize";
     private final JPlagOptions options = new JPlagOptions(new JavaLanguage(), Set.of(), Set.of()).withMinimumTokenMatch(3);
     private final Token a = token("a", J_ASSIGN);
     private final Token b = token("b", J_ASSIGN);
@@ -51,7 +53,7 @@ class CheckpointComparisonTest {
         var comparison = comparison(history(longer, left), history(right, right));
 
         assertEquals("right", comparison.compareAt(0).firstSubmission().getName());
-        assertEquals("left", comparison.compareAt(comparison.scopeCount()).firstSubmission().getName());
+        assertEquals("left", comparison.compareAt(comparison.normalizationCount()).firstSubmission().getName());
 
         var trace = comparison.analyze();
         assertTrue(trace.getFirst().selection().contains(new Correspondence("a", "x")));
@@ -99,29 +101,31 @@ class CheckpointComparisonTest {
     }
 
     @Test
-    void unchangedScopesKeepTheirNamesAndTheFinalProductionSelection() {
-        var first = new RecordedScope("inline", List.of());
-        var last = new RecordedScope("move", List.of());
+    void unchangedStepsKeepTheirNormalizationsAndTheFinalProductionSelection() {
+        Normalization inline = () -> "inline";
+        Normalization move = () -> "move";
+        var first = unchanged(inline);
+        var last = unchanged(move);
         setHistories(new NormalizationHistory(left, List.of(first, last)), new NormalizationHistory(right, List.of(first, last)));
         var comparison = new CheckpointComparison(noMatches, options);
 
         var trace = comparison.analyze();
         assertEquals(3, trace.size());
         assertFalse(trace.getFirst().selection().isEmpty());
-        assertEquals("inline", trace.get(1).completedScope());
+        assertEquals(inline, trace.get(1).normalization());
         assertEquals(trace.getFirst().selection(), trace.get(1).selection());
-        assertEquals("move", trace.getLast().completedScope());
+        assertEquals(move, trace.getLast().normalization());
         assertTrue(trace.getLast().selection().isEmpty());
-        assertFalse(comparison.compareAt(comparison.scopeCount()).matches().isEmpty());
+        assertFalse(comparison.compareAt(comparison.normalizationCount()).matches().isEmpty());
     }
 
     @Test
-    void noScopesProducesOneBaselineObservation() {
+    void noNormalizationsProducesOneBaselineObservation() {
         var trace = comparison(history(left), history(right)).analyze();
 
         assertEquals(1, trace.size());
         var baseline = trace.getFirst();
-        assertNull(baseline.completedScope());
+        assertNull(baseline.normalization());
         assertEquals(3, baseline.selection().size());
         assertEquals(baseline.selection(), baseline.localRuns().keySet());
     }
@@ -153,9 +157,10 @@ class CheckpointComparisonTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "inline"})
-    void rejectsMissingOrDifferentScopes(String rightScope) {
-        var leftHistory = new NormalizationHistory(left, List.of(new RecordedScope("move", List.of())));
-        var rightHistory = new NormalizationHistory(right, rightScope.isEmpty() ? List.of() : List.of(new RecordedScope(rightScope, List.of())));
+    void rejectsMissingOrDifferentNormalizations(String rightName) {
+        var leftHistory = new NormalizationHistory(left, List.of(unchanged(NORMALIZE)));
+        Normalization other = () -> rightName;
+        var rightHistory = new NormalizationHistory(right, rightName.isEmpty() ? List.of() : List.of(unchanged(other)));
 
         setHistories(leftHistory, rightHistory);
         assertThrows(IllegalArgumentException.class, () -> new CheckpointComparison(noMatches, options));
@@ -177,14 +182,13 @@ class CheckpointComparisonTest {
     private static NormalizationHistory history(List<Token> baseline, List<Token>... checkpoints) {
         var recorder = new DeltaRecorder();
         recorder.initialize(() -> baseline);
-        var previous = baseline;
         for (var checkpoint : checkpoints) {
-            var before = previous;
-            recorder.beginScope("normalize", () -> before);
-            recorder.capture(() -> checkpoint);
-            recorder.endScope();
-            previous = checkpoint;
+            recorder.record(NORMALIZE, () -> checkpoint);
         }
-        return recorder.complete(previous);
+        return recorder.complete();
+    }
+
+    private static NormalizationHistory.Step unchanged(Normalization normalization) {
+        return new NormalizationHistory.Step(normalization, new Delta<>(List.of()));
     }
 }

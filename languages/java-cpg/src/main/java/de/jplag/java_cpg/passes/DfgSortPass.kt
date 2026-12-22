@@ -45,12 +45,11 @@ class DfgSortPass(ctx: TranslationContext) : TranslationResultPass(ctx) {
         }.mutationContext
         val recorder = mutationContext.recorder
 
-        recorder.beginScope(DFG_NORMALIZATION.name) { ctx.tokenize(result) }
         for (unit in result.components.flatMap { it.translationUnits }) {
             // Keep dependency analysis and its assignment cache local to each translation unit.
-            DfgUnitSorter(mutationContext).sort(unit) { recorder.capture { ctx.tokenize(result) } }
+            DfgUnitSorter(mutationContext).sort(unit)
         }
-        recorder.endScope()
+        recorder.record(DFG_NORMALIZATION) { ctx.tokenize(result) }
     }
 
     override fun cleanup() {}
@@ -64,12 +63,9 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
     private val assignments = IdentityHashMap<Expression, IdentityHashMap<ValueDeclaration, Assignment>>()
     private val logger: Logger = LoggerFactory.getLogger(DfgSortPass::class.java)
 
-    fun sort(tu: TranslationUnit, afterFunction: () -> Unit) {
+    fun sort(tu: TranslationUnit) {
         val functions = tu.functions.filter { it.body != null && it.name.localName.isNotEmpty() }
-        functions.forEach {
-            calculateVariableDependencies(it)
-            afterFunction()
-        }
+        functions.forEach { calculateVariableDependencies(it) }
     }
 
     private fun calculateVariableDependencies(root: Function) {

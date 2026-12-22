@@ -17,14 +17,6 @@ final class DisabledNormalizationRecorder implements NormalizationRecorder {
     }
 
     @Override
-    public void beginScope(String name, Supplier<? extends List<? extends Token>> tokenizer) {
-    }
-
-    @Override
-    public void capture(Supplier<? extends List<? extends Token>> tokenizer) {
-    }
-
-    @Override
-    public void endScope() {
+    public void record(Normalization normalization, Supplier<? extends List<? extends Token>> tokenizer) {
     }
 }

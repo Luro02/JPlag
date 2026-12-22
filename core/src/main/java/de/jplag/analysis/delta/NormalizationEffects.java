@@ -6,31 +6,37 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import de.jplag.Normalization;
 import de.jplag.SharedTokenType;
 import de.jplag.Token;
-import de.jplag.analysis.history.HistoryEntry;
 import de.jplag.analysis.history.NormalizationHistory;
-import de.jplag.analysis.history.RecordedScope;
-import de.jplag.analysis.history.TokenChange;
 
 /**
- * Finds the named normalizations that added or changed tokens still present at the end of replay.
+ * Finds the normalizations that added or changed tokens still present at the end of replay.
  */
 public final class NormalizationEffects {
     private NormalizationEffects() {
     }
 
     /**
-     * Replays a submission's history and attributes changes to tokens with unique tracked identities. Changes in nested
-     * scopes belong to the enclosing normalization. Changes outside named scopes do not add a transformation name.
+     * Replays a submission's history and attributes changes to tokens with unique tracked identities.
      * @param history the submission's completed recording
      * @param finalTokens the stream to annotate
-     * @return the normalization names in replay order by token identity, or an empty map if the recording ends at a
-     * different stream
+     * @return the normalizations in execution order by token identity, or an empty map if the recording ends at a different
+     * stream
      */
-    public static Map<String, List<String>> from(NormalizationHistory history, List<Token> finalTokens) {
-        Map<String, Set<String>> effects = new HashMap<>();
-        List<Token> replayed = replay(history.baseline(), history.entries(), null, effects);
+    public static Map<String, List<Normalization>> from(NormalizationHistory history, List<Token> finalTokens) {
+        Map<String, Set<Normalization>> effects = new HashMap<>();
+        List<Token> replayed = history.baseline();
+        for (var step : history.steps()) {
+            if (step.delta().isEmpty()) {
+                continue;
+            }
+            List<Token> next = step.delta().apply(replayed);
+            attribute(replayed, next, step.normalization(), effects);
+            replayed = next;
+        }
+
         if (effects.isEmpty() || replayed.size() != finalTokens.size()) {
             return Map.of();
         }
@@ -39,36 +45,17 @@ public final class NormalizationEffects {
                 return Map.of();
             }
         }
-        Map<String, List<String>> result = new HashMap<>();
-        effects.forEach((identity, names) -> result.put(identity, List.copyOf(names)));
+        Map<String, List<Normalization>> result = new HashMap<>();
+        effects.forEach((identity, normalizations) -> result.put(identity, List.copyOf(normalizations)));
         return Map.copyOf(result);
     }
 
-    private static List<Token> replay(List<Token> tokens, List<HistoryEntry> entries, String normalization, Map<String, Set<String>> effects) {
-        for (HistoryEntry entry : entries) {
-            switch (entry) {
-                case RecordedScope(var name, var children) -> tokens = replay(tokens, children, normalization == null ? name : normalization,
-                        effects);
-                case TokenChange change -> {
-                    List<Token> next = change.apply(tokens);
-                    attribute(tokens, next, normalization, effects);
-                    tokens = next;
-                }
-            }
-        }
-        return tokens;
-    }
-
-    private static void attribute(Iterable<? extends Token> before, Iterable<? extends Token> after, String normalization,
-            Map<? super String, Set<String>> effects) {
+    private static void attribute(Iterable<? extends Token> before, Iterable<? extends Token> after, Normalization normalization,
+            Map<? super String, Set<Normalization>> effects) {
         Map<String, Token> previous = trackedTokens(before);
         Map<String, Token> current = trackedTokens(after);
 
         effects.keySet().retainAll(current.keySet());
-
-        if (normalization == null) {
-            return;
-        }
 
         current.forEach((identity, token) -> {
             Token original = previous.get(identity);

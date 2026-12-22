@@ -6,6 +6,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import de.jplag.JPlagComparison;
+import de.jplag.Normalization;
 import de.jplag.Submission;
 import de.jplag.Token;
 import de.jplag.analysis.history.NormalizationHistory.Checkpoint;
@@ -23,12 +24,11 @@ public final class CheckpointComparison {
     private final List<AlignedCheckpoint> checkpoints;
 
     /**
-     * Replays both submissions' normalization histories to reconstruct their token streams after each top-level scope.
+     * Replays both submissions' normalization histories to reconstruct their token streams after each normalization.
      * @param production the original comparison of the fully normalized submissions
      * @param options the options used for the original comparison
      * @throws IllegalArgumentException if the histories are missing, incompatible or inconsistent with the final token
      * streams, or if base code or match merging is enabled
-     * @throws IllegalStateException if a recorded token change occurred outside a scope
      */
     public CheckpointComparison(JPlagComparison production, JPlagOptions options) {
         // TODO: This is only temporary, remove this restriction later
@@ -43,16 +43,16 @@ public final class CheckpointComparison {
         var right = checkpointsFor(production.secondSubmission());
 
         if (left.size() != right.size()) {
-            throw new IllegalArgumentException("Normalization histories have different scope counts");
+            throw new IllegalArgumentException("Normalization histories have different normalization counts");
         }
         checkpoints = new ArrayList<>(left.size());
         for (int index = 0; index < left.size(); index++) {
             var first = left.get(index);
             var second = right.get(index);
-            if (!Objects.equals(first.completedScope(), second.completedScope())) {
-                throw new IllegalArgumentException("Normalization histories have different scopes");
+            if (!Objects.equals(first.normalization(), second.normalization())) {
+                throw new IllegalArgumentException("Normalization histories have different normalizations");
             }
-            checkpoints.add(new AlignedCheckpoint(first.completedScope(), first.tokens(), second.tokens()));
+            checkpoints.add(new AlignedCheckpoint(first.normalization(), first.tokens(), second.tokens()));
         }
     }
 
@@ -89,16 +89,16 @@ public final class CheckpointComparison {
     }
 
     /**
-     * @return the number of recorded top-level normalization scopes, excluding the baseline
+     * @return the number of recorded normalizations, excluding the baseline
      */
-    public int scopeCount() {
+    public int normalizationCount() {
         return checkpoints.size() - 1;
     }
 
     /**
      * Tracks which token pairs are matched at each checkpoint and how the local runs containing the final comparison's
      * matched pairs change.
-     * @return one observation for the baseline and each subsequent top-level scope, in execution order
+     * @return one observation for the baseline and each subsequent normalization, in execution order
      */
     public List<MatchingObservation> analyze() {
         Set<Correspondence> finalSelection = Correspondence.fromComparison(production);
@@ -106,16 +106,16 @@ public final class CheckpointComparison {
 
         for (int index = 0; index < checkpoints.size(); index++) {
             var checkpoint = checkpoints.get(index);
-            // The final selection always comes from production, even when the last scope made no edits.
-            if (index > 0 && index < scopeCount() && checkpoint.unchangedFrom(checkpoints.get(index - 1))) {
+            // The final selection always comes from production, even when the last normalization made no edits.
+            if (index > 0 && index < normalizationCount() && checkpoint.unchangedFrom(checkpoints.get(index - 1))) {
                 var previous = observations.getLast();
-                observations.add(new MatchingObservation(checkpoint.completedScope(), previous.selection(), previous.localRuns()));
+                observations.add(new MatchingObservation(checkpoint.normalization(), previous.selection(), previous.localRuns()));
                 continue;
             }
 
-            var selection = index == scopeCount() ? finalSelection : replay(checkpoint).selection();
+            var selection = index == normalizationCount() ? finalSelection : replay(checkpoint).selection();
             var runs = new LocalRunAnalysis(checkpoint.left(), checkpoint.right()).analyze(finalSelection);
-            observations.add(new MatchingObservation(checkpoint.completedScope(), selection, runs));
+            observations.add(new MatchingObservation(checkpoint.normalization(), selection, runs));
         }
 
         return List.copyOf(observations);
@@ -123,13 +123,13 @@ public final class CheckpointComparison {
 
     /**
      * Repeats the comparison using the token streams at the specified checkpoint.
-     * @param completedScopes the number of completed top-level scopes, from zero for the baseline to {@link #scopeCount()}
-     * for the final checkpoint
+     * @param completedNormalizations the number of normalizations applied, from zero for the baseline to
+     * {@link #normalizationCount()} for the final checkpoint
      * @return the comparison at that checkpoint
      * @throws IndexOutOfBoundsException if the checkpoint does not exist
      */
-    public JPlagComparison compareAt(int completedScopes) {
-        return replay(checkpoints.get(completedScopes)).comparison();
+    public JPlagComparison compareAt(int completedNormalizations) {
+        return replay(checkpoints.get(completedNormalizations)).comparison();
     }
 
     private Replay replay(AlignedCheckpoint checkpoint) {
@@ -139,10 +139,10 @@ public final class CheckpointComparison {
         return new Replay(left, new GreedyStringTiling(options, mapper).compare(left, right));
     }
 
-    private record AlignedCheckpoint(String completedScope, List<Token> left, List<Token> right) {
+    private record AlignedCheckpoint(Normalization normalization, List<Token> left, List<Token> right) {
         private boolean unchangedFrom(AlignedCheckpoint previous) {
             // Equal token types can hide reordered identities. Replay shares the
-            // same immutable list when a scope contains no edits.
+            // same immutable list when a normalization made no edits.
             return left == previous.left && right == previous.right;
         }
     }

@@ -12,6 +12,7 @@ import java.util.function.Function;
 import de.jplag.FilePathUtil;
 import de.jplag.JPlagComparison;
 import de.jplag.JPlagResult;
+import de.jplag.Normalization;
 import de.jplag.Submission;
 import de.jplag.Token;
 import de.jplag.options.SimilarityMetric;
@@ -121,8 +122,8 @@ public class ComparisonReportWriter {
         return comparison.matches().stream().map(match -> convertMatchToReportMatch(comparison, match, firstEffects, secondEffects)).toList();
     }
 
-    private Match convertMatchToReportMatch(JPlagComparison comparison, de.jplag.Match match, Map<String, List<String>> firstEffects,
-            Map<String, List<String>> secondEffects) {
+    private Match convertMatchToReportMatch(JPlagComparison comparison, de.jplag.Match match, Map<String, List<Normalization>> firstEffects,
+            Map<String, List<Normalization>> secondEffects) {
         List<Token> tokensFirst = comparison.firstSubmission().getTokenList().subList(match.startOfFirst(), match.endOfFirst() + 1);
         List<Token> tokensSecond = comparison.secondSubmission().getTokenList().subList(match.startOfSecond(), match.endOfSecond() + 1);
 
@@ -153,10 +154,11 @@ public class ComparisonReportWriter {
                 match.tiles());
     }
 
-    private List<String> transformationNames(List<Token> tokens, Map<String, List<String>> effects) {
+    private List<String> transformationNames(List<Token> tokens, Map<String, List<Normalization>> effects) {
         if (effects.isEmpty()) {
             return List.of();
         }
-        return tokens.stream().flatMap(token -> effects.getOrDefault(token.identity(), List.of()).stream()).distinct().toList();
+        return tokens.stream().flatMap(token -> effects.getOrDefault(token.identity(), List.of()).stream()).map(Normalization::name).distinct()
+                .toList();
     }
 }

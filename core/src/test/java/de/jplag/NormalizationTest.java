@@ -79,7 +79,7 @@ class NormalizationTest extends TestBase {
         for (var submission : result.getSubmissions().getSubmissions()) {
             var history = submission.getNormalizationHistory().orElseThrow();
             Assertions.assertEquals(submission.getTokenList(), history.baseline());
-            Assertions.assertTrue(history.entries().isEmpty());
+            Assertions.assertTrue(history.steps().isEmpty());
         }
         Assertions.assertSame(language, options.language());
         Assertions.assertFalse(options.normalize());

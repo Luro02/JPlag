@@ -1,28 +1,24 @@
 package de.jplag.analysis.delta;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 
+import de.jplag.Normalization;
 import de.jplag.NormalizationRecorder;
 import de.jplag.Token;
-import de.jplag.analysis.history.HistoryEntry;
 import de.jplag.analysis.history.NormalizationHistory;
-import de.jplag.analysis.history.RecordedScope;
-import de.jplag.analysis.history.TokenChange;
+import de.jplag.analysis.history.NormalizationHistory.Step;
 
 /**
- * Builds an ordered history of token changes for one submission. Scopes group changes without altering replay order.
+ * Builds the history of one submission's token changes, with one delta for each normalization.
  */
 public final class DeltaRecorder implements NormalizationRecorder {
     private final SequenceDiffer<Token, String> differ = new SequenceDiffer<>(Token::identity, DeltaRecorder::sameTokenValues);
-    private final Deque<OpenScope> openScopes = new ArrayDeque<>();
-    private final List<HistoryEntry> history = new ArrayList<>();
+    private final List<Step> steps = new ArrayList<>();
 
     private List<Token> baseline;
     // Only an active recording needs the preceding snapshot. The baseline also prevents reinitialization after completion.
@@ -40,55 +36,25 @@ public final class DeltaRecorder implements NormalizationRecorder {
     }
 
     @Override
-    public void beginScope(String name, Supplier<? extends List<? extends Token>> tokenizer) {
-        Objects.requireNonNull(name);
-        capture(tokenizer);
-        openScopes.addLast(new OpenScope(name, new ArrayList<>()));
-    }
-
-    @Override
-    public void capture(Supplier<? extends List<? extends Token>> tokenizer) {
+    public void record(Normalization normalization, Supplier<? extends List<? extends Token>> tokenizer) {
+        Objects.requireNonNull(normalization);
         requireRecording();
-        appendSnapshot(List.copyOf(tokenizer.get()));
-    }
 
-    @Override
-    public void endScope() {
-        OpenScope scope = openScopes.pollLast();
-        if (scope == null) {
-            throw new IllegalStateException("No recording scope is open");
-        }
-        currentEntries().add(new RecordedScope(scope.name(), scope.entries()));
-    }
-
-    /**
-     * Completes the history against the final token stream, including any changes after the last explicit capture.
-     * @param finalTokens the token stream at the end of recording
-     * @return the baseline and ordered changes needed to reconstruct the final stream
-     * @throws IllegalStateException if a recording scope remains open
-     */
-    public NormalizationHistory complete(List<? extends Token> finalTokens) {
-        requireRecording();
-        if (!openScopes.isEmpty()) {
-            throw new IllegalStateException("Recording scopes remain open");
-        }
-        appendSnapshot(List.copyOf(finalTokens));
-        previousSnapshot = null;
-        return new NormalizationHistory(baseline, history);
-    }
-
-    private void appendSnapshot(List<? extends Token> current) {
+        List<Token> current = List.copyOf(tokenizer.get());
         validateIdentities(current);
-        Delta<Token> delta = differ.diff(previousSnapshot, current);
-        if (!delta.isEmpty()) {
-            currentEntries().add(new TokenChange(delta));
-        }
+        steps.add(new Step(normalization, differ.diff(previousSnapshot, current)));
         previousSnapshot = current;
     }
 
-    private List<HistoryEntry> currentEntries() {
-        OpenScope scope = openScopes.peekLast();
-        return scope == null ? history : scope.entries();
+    /**
+     * Ends the recording. Changes made after the last call to {@link #record} are not part of the history.
+     * @return the baseline and the changes made by each recorded normalization
+     * @throws IllegalStateException if the recording was not initialized or has already been completed
+     */
+    public NormalizationHistory complete() {
+        requireRecording();
+        previousSnapshot = null;
+        return new NormalizationHistory(baseline, steps);
     }
 
     private void requireRecording() {
@@ -116,8 +82,5 @@ public final class DeltaRecorder implements NormalizationRecorder {
                 throw new IllegalStateException("Duplicate token identity: " + identity);
             }
         }
-    }
-
-    private record OpenScope(String name, List<HistoryEntry> entries) {
     }
 }

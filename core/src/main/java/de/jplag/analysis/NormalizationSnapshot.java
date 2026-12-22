@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.SequencedMap;
 
+import de.jplag.Normalization;
 import de.jplag.SharedTokenType;
 import de.jplag.SubmissionSet;
 import de.jplag.Token;
@@ -145,10 +146,10 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
 
         /**
          * @param tokens tokens in stream order, each with a unique, assigned identity
-         * @param transformations recorded transformation names by token identity
+         * @param transformations recorded normalizations by token identity, stored by name
          * @return detached token metadata in stream order
          */
-        public static List<TokenData> capture(Collection<? extends Token> tokens, Map<String, List<String>> transformations) {
+        public static List<TokenData> capture(Collection<? extends Token> tokens, Map<String, List<Normalization>> transformations) {
             var identities = new HashSet<String>();
             List<TokenData> captured = new ArrayList<>(tokens.size());
             for (Token token : tokens) {
@@ -159,7 +160,8 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
                 boolean fileEnd = token.getType() == SharedTokenType.FILE_END;
                 SourceRegion region = fileEnd ? null : SourceRegion.from(token).orElse(null);
                 String type = token.getType() instanceof Enum<?> value ? value.name() : token.getType().getDescription();
-                captured.add(new TokenData(type, region, transformations.getOrDefault(identity, List.of()), fileEnd, identity));
+                List<String> names = transformations.getOrDefault(identity, List.of()).stream().map(Normalization::name).toList();
+                captured.add(new TokenData(type, region, names, fileEnd, identity));
             }
             return List.copyOf(captured);
         }

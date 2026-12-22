@@ -282,11 +282,9 @@ class NormalizationReportWriterTest {
         var baseline = capture(0, List.of(), result(false, first, second));
         var recorder = new DeltaRecorder();
         recorder.initialize(() -> before);
-        recorder.beginScope("rewrite", () -> before);
-        recorder.capture(() -> after);
-        recorder.endScope();
+        recorder.record(() -> "rewrite", () -> after);
         first.setTokenList(after);
-        doReturn(Optional.of(recorder.complete(after))).when(first).getNormalizationHistory();
+        doReturn(Optional.of(recorder.complete())).when(first).getNormalizationHistory();
         var reporting = result(true, List.of(new Match(0, 0, 1, 1), new Match(1, 1, 1, 1)), first, second);
         var normalized = capture(1, List.of("rewrite"), reporting);
         reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized)));

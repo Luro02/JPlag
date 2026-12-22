@@ -4,9 +4,9 @@ import java.util.List;
 import java.util.function.Supplier;
 
 /**
- * Records how a language's token stream changes during one parse. Named scopes can contain both token changes and
- * nested scopes, for example one nested scope per application of a normalization. Snapshot suppliers are evaluated
- * during the call and are never retained.
+ * Records how a language's token stream changes during one parse: the stream before any optional normalization, then
+ * the changes made by each normalization in turn. Snapshot suppliers are evaluated during the call and are never
+ * retained.
  */
 public interface NormalizationRecorder {
     /** A recorder that ignores all calls without evaluating snapshot suppliers. */
@@ -19,21 +19,10 @@ public interface NormalizationRecorder {
     void initialize(Supplier<? extends List<? extends Token>> tokenizer);
 
     /**
-     * Opens a named scope. Any change since the preceding snapshot is recorded before the scope opens, in its enclosing
-     * scope or at the top level.
-     * @param name describes the normalization or application whose changes will be grouped
-     * @param tokenizer produces the token stream immediately before the scope's work
+     * Records everything that changed since the preceding snapshot as the effect of one normalization. Call once for each
+     * normalization that runs, after all of its changes, even if it changed nothing.
+     * @param normalization the normalization that has just run
+     * @param tokenizer produces the token stream after the normalization
      */
-    void beginScope(String name, Supplier<? extends List<? extends Token>> tokenizer);
-
-    /**
-     * Records changes since the preceding snapshot, in the innermost open scope or at the top level.
-     * @param tokenizer produces the token stream after the change being recorded
-     */
-    void capture(Supplier<? extends List<? extends Token>> tokenizer);
-
-    /**
-     * Closes the innermost open scope. Capture any final changes belonging to that scope before closing it.
-     */
-    void endScope();
+    void record(Normalization normalization, Supplier<? extends List<? extends Token>> tokenizer);
 }
