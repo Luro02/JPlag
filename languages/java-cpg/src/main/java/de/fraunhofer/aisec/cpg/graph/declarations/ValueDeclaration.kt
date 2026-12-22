@@ -39,6 +39,7 @@ import de.fraunhofer.aisec.cpg.graph.expressions.MemoryAddress
 import de.fraunhofer.aisec.cpg.graph.expressions.Reference
 import de.fraunhofer.aisec.cpg.graph.types.*
 import de.fraunhofer.aisec.cpg.helpers.identitySetOf
+import de.fraunhofer.aisec.cpg.passes.NonLocalVariablesIdentificationPass
 import de.fraunhofer.aisec.cpg.passes.SymbolResolver
 import de.fraunhofer.aisec.cpg.persistence.DoNotPersist
 import de.fraunhofer.aisec.cpg.persistence.Relationship
@@ -47,17 +48,10 @@ import org.apache.commons.lang3.builder.ToStringBuilder
 /** A declaration who has a type. */
 abstract class ValueDeclaration : Declaration(), HasType, HasMemoryAddress, HasMemoryValue {
 
-    /**
-     * Set by [de.fraunhofer.aisec.cpg.passes.NonLocalVariablesIdentificationPass]: true if this
-     * local variable or parameter is used outside the function that declares it, for example
-     * because a lambda captures it.
-     *
-     * Upstream CPG 11.0.6 keeps this flag in a process-wide map that is never cleared, so every
-     * analysed graph stays reachable until the JVM exits, and parallel parses write to that map
-     * without synchronization. Storing the flag on the node ties its lifetime to the graph
-     * (Fraunhofer-AISEC/cpg#3146).
-     */
-    var isNonLocal: Boolean = false
+    // JPlag: the property comes from Fraunhofer-AISEC/cpg#3151. Upstream CPG 11.0.6 keeps the flag
+    // in a process-wide map that is never cleared (Fraunhofer-AISEC/cpg#3146).
+    /** Whether this local variable or parameter is used outside the function that declares it. */
+    @PopulatedByPass(NonLocalVariablesIdentificationPass::class) var isNonLocal: Boolean = false
 
     @DoNotPersist override var observerEnabled: Boolean = true
 

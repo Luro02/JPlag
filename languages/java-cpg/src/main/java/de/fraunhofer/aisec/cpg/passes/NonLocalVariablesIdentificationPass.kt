@@ -38,6 +38,8 @@ import de.fraunhofer.aisec.cpg.graph.declarations.ValueDeclaration
 import de.fraunhofer.aisec.cpg.graph.declarations.Variable
 import de.fraunhofer.aisec.cpg.passes.configuration.DependsOn
 
+// JPlag: compile adapter, not part of Fraunhofer-AISEC/cpg#3151, which changes PointsToPass
+// instead.
 // The precompiled PointsToPass calls this extension, so it must keep its JVM signature. It returns
 // the member property [ValueDeclaration.isNonLocal], which replaces the former process-wide map
 // (Fraunhofer-AISEC/cpg#3146). Members take precedence over extensions, so this does not recurse.

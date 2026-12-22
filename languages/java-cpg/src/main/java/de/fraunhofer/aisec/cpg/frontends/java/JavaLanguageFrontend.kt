@@ -477,7 +477,8 @@ open class JavaLanguageFrontend(ctx: TranslationContext, language: Language<Java
     }
 
     override fun cleanup() {
-        // Share get()'s monitor until JavaParser also synchronizes clearInstances().
+        // JPlag: caller-side workaround for javaparser/javaparser#5230, which is not part of
+        // JavaParser 3.28.1. Share get()'s monitor, so that no parse reads the cache being cleared.
         synchronized(JavaParserFacade::class.java) { JavaParserFacade.clearInstances() }
         super.cleanup()
 
@@ -573,6 +574,8 @@ open class JavaLanguageFrontend(ctx: TranslationContext, language: Language<Java
     }
 
     init {
+        // JPlag: compile adapter; the overlay calls the internal typeSolverFor() from outside
+        // cpg-language-java.
         nativeTypeResolver = @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
             (language as JavaLanguage).typeSolverFor(ctx)
         javaSymbolResolver = JavaSymbolSolver(nativeTypeResolver)

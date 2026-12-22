@@ -25,8 +25,6 @@
  */
 package de.fraunhofer.aisec.cpg.frontends.java
 
-import com.github.javaparser.JavaToken
-import com.github.javaparser.TokenRange
 import com.github.javaparser.ast.body.*
 import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.FieldDeclaration
@@ -51,14 +49,13 @@ import de.fraunhofer.aisec.cpg.graph.declarations.Method
 import de.fraunhofer.aisec.cpg.graph.declarations.Record
 import de.fraunhofer.aisec.cpg.graph.expressions.ArrayConstruction
 import de.fraunhofer.aisec.cpg.graph.expressions.Block
+import de.fraunhofer.aisec.cpg.graph.expressions.Construction
 import de.fraunhofer.aisec.cpg.graph.scopes.RecordScope
 import de.fraunhofer.aisec.cpg.graph.types.FunctionType.Companion.computeType
 import de.fraunhofer.aisec.cpg.graph.types.ParameterizedType
 import de.fraunhofer.aisec.cpg.graph.types.PointerType
 import de.fraunhofer.aisec.cpg.graph.types.Type
 import de.fraunhofer.aisec.cpg.matchesSignature
-import de.fraunhofer.aisec.cpg.sarif.PhysicalLocation
-import de.fraunhofer.aisec.cpg.sarif.Region
 import java.util.function.Supplier
 
 open class DeclarationHandler(lang: JavaLanguageFrontend) :
@@ -531,14 +528,11 @@ open class DeclarationHandler(lang: JavaLanguageFrontend) :
                     }
 
                 result.initializer =
-                    newConstruction(matchingConstructor?.name ?: currentEnum?.name) { constructExpr
-                        ->
-                        // JPlag: upstream leaves this call without a source location, so it could
-                        // not be tokenized.
-                        argumentList(enumConstDecl)?.let {
-                            constructExpr.location = argumentListLocation(enumConstDecl, it)
-                            constructExpr.code = it.toString()
-                        }
+                    newConstruction(
+                        matchingConstructor?.name ?: currentEnum?.name,
+                        rawNode = enumConstDecl,
+                    ) { constructExpr ->
+                        setEnumConstructorLocation(constructExpr, enumConstDecl)
                         arguments.forEach { constructExpr.addArgument(it) }
                         matchingConstructor?.let { constructExpr.constructor = matchingConstructor }
                     }
@@ -546,43 +540,27 @@ open class DeclarationHandler(lang: JavaLanguageFrontend) :
         }
     }
 
-    /**
-     * JPlag: Finds the parenthesized argument list of an enum constant, for example `(0, -1)` in
-     * `UP(0, -1)`. It is the source of the constant's constructor call. JavaParser has no node for
-     * it, so it is found in the token stream. The constant's name stays outside this range, so the
-     * constant and its constructor call cover different source text.
-     *
-     * @return the tokens from the opening to the closing parenthesis, or null if the constant has
-     *   no arguments or JavaParser kept no tokens for it
-     */
-    private fun argumentList(enumConstDecl: EnumConstantDeclaration): TokenRange? {
-        val nameEnd = enumConstDecl.name.tokenRange.orElse(null)?.end ?: return null
-        val lastArgumentEnd =
-            enumConstDecl.arguments.lastOrNull()?.tokenRange?.orElse(null)?.end ?: return null
+    // JPlag: the enum constant's raw node and this function come from Fraunhofer-AISEC/cpg#3152.
+    // Upstream leaves the call without a source location, so it could not be tokenized.
+    private fun setEnumConstructorLocation(
+        construction: Construction,
+        enumConstant: EnumConstantDeclaration,
+    ) {
+        // JavaParser does not expose a node for the parenthesized argument list.
+        val nameEnd = enumConstant.name.tokenRange.orElse(null)?.end ?: return
+        val lastArgumentEnd = enumConstant.arguments.lastOrNull()?.tokenRange?.orElse(null)?.end
+        val afterLastArgument = lastArgumentEnd?.nextToken?.orElse(null) ?: return
+        val statementHandler = frontend.statementHandler
+        val opening = statementHandler.getNextTokenWith("(", nameEnd)
+        val closing = statementHandler.getNextTokenWith(")", afterLastArgument)
+        if (opening.text != "(" || closing.text != ")") return
 
-        // Parentheses inside the arguments belong to the last argument's own tokens, so the first
-        // closing parenthesis after it closes the list. Comments and whitespace are separate tokens.
-        val opening = nextToken(nameEnd, "(") ?: return null
-        val closing = nextToken(lastArgumentEnd, ")") ?: return null
-        return TokenRange(opening, closing)
-    }
-
-    private fun nextToken(after: JavaToken, text: String): JavaToken? =
-        generateSequence(after.nextToken.orElse(null)) { it.nextToken.orElse(null) }
-            .firstOrNull { it.text == text }
-
-    /** JPlag: Converts [tokens] to a location in the same way as [JavaLanguageFrontend.locationOf]. */
-    private fun argumentListLocation(
-        enumConstDecl: EnumConstantDeclaration,
-        tokens: TokenRange,
-    ): PhysicalLocation? {
-        val storage =
-            enumConstDecl.findCompilationUnit().flatMap { it.storage }.orElse(null) ?: return null
-        val begin = tokens.begin.range.orElse(null)?.begin ?: return null
-        val end = tokens.end.range.orElse(null)?.end ?: return null
-        // +1 for SARIF compliance, as in JavaLanguageFrontend.locationOf
-        val region = Region(begin.line, begin.column, end.line, end.column + 1)
-        return PhysicalLocation(storage.path.toUri(), region)
+        val location =
+            statementHandler.getLocationsFromTokens(construction.location, opening, closing)
+        construction.location = location ?: construction.location
+        if (ctx.config.codeInNodes) {
+            construction.code = statementHandler.getCodeBetweenTokens(opening, closing)
+        }
     }
 
     fun /* TODO refine return type*/ handleAnnotationDeclaration(

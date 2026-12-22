@@ -399,6 +399,8 @@ object SubgraphWalker {
             walker.iterateAll(entries)
         }
 
+        // JPlag: compile adapter; the overlay calls the internal ScopeManager.jumpTo() from outside
+        // cpg-core.
         @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
         private fun handleNode(
             current: NodeType,
@@ -730,6 +732,7 @@ private fun Call.duplicateTo(call: Call, callee: Reference) {
     }
     call.type = this.type
     call.assignedTypes = this.assignedTypes
+    // JPlag: compile adapter; the overlay calls the internal copyCodeFrom() from outside cpg-core.
     @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
     call.copyCodeFrom(this)
     call.location = this.location
