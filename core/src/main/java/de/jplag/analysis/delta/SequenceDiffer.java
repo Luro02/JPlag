@@ -1,7 +1,8 @@
 package de.jplag.analysis.delta;
 
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -13,7 +14,6 @@ import de.jplag.analysis.delta.operators.Delete;
 import de.jplag.analysis.delta.operators.Edit;
 import de.jplag.analysis.delta.operators.Insert;
 import de.jplag.analysis.delta.operators.Move;
-import de.jplag.analysis.delta.operators.Swap;
 import de.jplag.analysis.delta.operators.Update;
 
 record SequenceDiffer<T, K>(Function<? super T, ? extends K> identity, BiPredicate<? super T, ? super T> equivalent) {
@@ -99,31 +99,54 @@ record SequenceDiffer<T, K>(Function<? super T, ? extends K> identity, BiPredica
         var current = new ArrayList<>(expectedOrder);
         current.sort(Comparator.comparingInt(Group::beforeRank));
 
-        int position = prefix;
-        for (int i = 0; i < expectedOrder.size(); i++) {
-            var expected = expectedOrder.get(i);
-            var actual = current.get(i);
-            if (!actual.equals(expected)) {
-                int j = current.indexOf(expected);
+        // A longest increasing subsequence never contains only part of a group, so its first rank decides.
+        var stationary = longestIncreasingRanks(targetOrder);
+
+        Group predecessor = null;
+        for (var group : expectedOrder) {
+            if (!stationary.get(group.beforeRank())) {
+                int index = current.indexOf(group);
 
                 // Groups can have different lengths, so calculate the token offset in the current order.
-                int start = position;
-                for (int k = i; k < j; k++) {
-                    start += current.get(k).length();
-                }
+                int start = prefix + length(current.subList(0, index));
+                current.remove(index);
 
-                var source = Range.withLength(start, expected.length());
-                if (actual.equals(expectedOrder.get(j))) {
-                    edits.add(new Swap<>(Range.withLength(position, actual.length()), source));
-                    Collections.swap(current, i, j);
-                } else {
-                    edits.add(new Move<>(source, position));
-                    current.add(i, current.remove(j));
-                }
+                // Stationary and already moved groups are in target order. Placing this group behind its predecessor keeps it so.
+                int destinationGroupIndex = predecessor == null ? 0 : current.indexOf(predecessor) + 1;
+                int destinationTokenOffset = prefix + length(current.subList(0, destinationGroupIndex));
+                edits.add(new Move<>(Range.withLength(start, group.length()), destinationTokenOffset));
+                current.add(destinationGroupIndex, group);
             }
 
-            position += expected.length();
+            predecessor = group;
         }
+    }
+
+    private static BitSet longestIncreasingRanks(List<Correspondence> targetOrder) {
+        // tails stores the smallest ending rank seen for each increasing subsequence length, starting at length 1.
+        int[] tails = new int[targetOrder.size()];
+        int[] predecessors = new int[targetOrder.size()];
+        int longest = 0;
+
+        for (var match : targetOrder) {
+            int rank = match.beforeRank();
+            // Ranks are distinct, so the binary search never finds the current rank.
+            // Its insertion point is the length of the increasing subsequence this rank extends.
+            int index = -Arrays.binarySearch(tails, 0, longest, rank) - 1;
+            predecessors[rank] = index == 0 ? -1 : tails[index - 1];
+            tails[index] = rank;
+            longest = Math.max(longest, index + 1);
+        }
+
+        var ranks = new BitSet();
+        for (int rank = longest == 0 ? -1 : tails[longest - 1]; rank >= 0; rank = predecessors[rank]) {
+            ranks.set(rank);
+        }
+        return ranks;
+    }
+
+    private static int length(List<Group> groups) {
+        return groups.stream().mapToInt(Group::length).sum();
     }
 
     private static List<Group> groupConsecutiveMatches(List<Correspondence> targetOrder) {

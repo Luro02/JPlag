@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Random;
@@ -22,7 +23,6 @@ import de.jplag.analysis.delta.operators.Delete;
 import de.jplag.analysis.delta.operators.Edit;
 import de.jplag.analysis.delta.operators.Insert;
 import de.jplag.analysis.delta.operators.Move;
-import de.jplag.analysis.delta.operators.Swap;
 import de.jplag.analysis.delta.operators.Update;
 
 class SequenceDifferTest {
@@ -146,6 +146,32 @@ class SequenceDifferTest {
 
             assertStream(after, delta.apply(before), "Type change and move");
             assertEquals(new EditFootprint(0, 0, 1), editFootprint(delta));
+            assertEquals(1, movedElements(delta));
+        }
+
+        @ParameterizedTest(name = "seed {0}")
+        @ValueSource(longs = {331, 3026})
+        void movesAsFewElementsAsPossible(long seed) {
+            Random random = new Random(seed);
+            for (int trial = 0; trial < 500; trial++) {
+                List<Occurrence> before = IntStream.range(0, random.nextInt(9)).mapToObj(index -> new Occurrence("element." + index, 0)).toList();
+                List<Occurrence> after = new ArrayList<>(before);
+                Collections.shuffle(after, random);
+
+                var delta = differ.diff(before, after);
+
+                assertStream(after, delta.apply(before), "Permutation " + after);
+                assertEquals(before.size() - longestKeptOrder(before, after), movedElements(delta), () -> "Permutation " + after);
+            }
+        }
+
+        @Test
+        void movesNeighboringElementsWithOneEdit() {
+            var delta = differ.diff(items("A B C D E F G"), items("C D E F G A B"));
+
+            assertReordersOnly(delta);
+            assertEquals(1, delta.edits().size());
+            assertEquals(2, movedElements(delta));
         }
 
         @Test
@@ -169,7 +195,7 @@ class SequenceDifferTest {
             var delta = differ.diff(items(source), items(target));
 
             assertReordersOnly(delta);
-            // A swap or a small number of moves can express these block exchanges.
+            // A small number of moves can express these block exchanges.
             assertTrue(delta.edits().size() <= 2, () -> "Expected at most two reorder edits, got " + delta.edits());
         }
 
@@ -230,12 +256,30 @@ class SequenceDifferTest {
     }
 
     private static boolean isReordering(Edit<?> edit) {
-        return edit instanceof Move<?> || edit instanceof Swap<?>;
+        return edit instanceof Move<?>;
     }
 
     private static void assertReordersOnly(Delta<Occurrence> delta) {
         assertFalse(delta.isEmpty(), "Expected edits for a reordered stream");
         assertTrue(delta.edits().stream().allMatch(SequenceDifferTest::isReordering), () -> "Expected only reorder edits, got " + delta.edits());
+    }
+
+    private static int movedElements(Delta<Occurrence> delta) {
+        return delta.edits().stream().mapToInt(edit -> edit instanceof Move<?> move ? move.range().length() : 0).sum();
+    }
+
+    // Brute force: the largest subset of the source that already has its target order.
+    private static int longestKeptOrder(List<Occurrence> before, List<Occurrence> after) {
+        int longest = 0;
+        for (int subset = 0; subset < 1 << before.size(); subset++) {
+            int bits = subset;
+            var kept = IntStream.range(0, before.size()).filter(index -> (bits >> index & 1) != 0).map(index -> after.indexOf(before.get(index)))
+                    .toArray();
+            if (IntStream.range(1, kept.length).allMatch(index -> kept[index - 1] < kept[index])) {
+                longest = Math.max(longest, kept.length);
+            }
+        }
+        return longest;
     }
 
     private static EditFootprint editFootprint(Delta<Occurrence> delta) {

@@ -1,7 +1,6 @@
 package de.jplag.analysis.delta;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.SequencedCollection;
@@ -10,8 +9,6 @@ import de.jplag.analysis.delta.operators.Delete;
 import de.jplag.analysis.delta.operators.Edit;
 import de.jplag.analysis.delta.operators.Insert;
 import de.jplag.analysis.delta.operators.Move;
-import de.jplag.analysis.delta.operators.Permute;
-import de.jplag.analysis.delta.operators.Swap;
 import de.jplag.analysis.delta.operators.Update;
 
 /**
@@ -39,7 +36,6 @@ public record Delta<T>(List<? extends Edit<T>> edits) {
      * Applies the edits without modifying the input sequence.
      * @param original the sequence before the edits
      * @return the resulting sequence
-     * @throws IllegalStateException if the delta contains an unsupported permutation
      */
     public List<T> apply(SequencedCollection<? extends T> original) {
         var result = new ArrayList<T>(original);
@@ -54,22 +50,9 @@ public record Delta<T>(List<? extends Edit<T>> edits) {
                     result.subList(start, end).clear();
                     result.addAll(destination, moved);
                 }
-                case Swap(var left, var right) -> {
-                    var leftValues = new ArrayList<>(result.subList(left.start(), left.end()));
-                    var rightValues = new ArrayList<>(result.subList(right.start(), right.end()));
-
-                    replace(result, right, leftValues);
-                    replace(result, left, rightValues);
-                }
-                case Permute() -> throw new IllegalStateException("Unimplemented");
             }
         }
 
         return Collections.unmodifiableList(result);
-    }
-
-    private static <T> void replace(List<? super T> sequence, Range range, Collection<? extends T> values) {
-        sequence.subList(range.start(), range.end()).clear();
-        sequence.addAll(range.start(), values);
     }
 }
