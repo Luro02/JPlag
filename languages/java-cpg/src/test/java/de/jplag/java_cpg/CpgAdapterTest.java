@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import de.fraunhofer.aisec.cpg.TranslationResult;
 import de.fraunhofer.aisec.cpg.graph.expressions.Call;
 import de.fraunhofer.aisec.cpg.helpers.SubgraphWalker;
 
@@ -71,8 +72,34 @@ class CpgAdapterTest {
                 """);
         var graph = new CpgAdapter().translate(Set.of(file));
 
-        var types = SubgraphWalker.INSTANCE.flattenAST(graph, node -> false).stream().filter(Call.class::isInstance).map(Call.class::cast)
+        assertEquals(Map.of("name", "java.lang.String", "trim", "java.lang.String", "hashCode", "int"), callTypes(graph));
+    }
+
+    /**
+     * The common folder of files that share a package includes the package, so it is not their source root.
+     * @param directory temporary fixture directory
+     * @throws Exception if the fixture cannot be written or parsed
+     */
+    @Test
+    void typesOfTheSamePackageResolve(@TempDir Path directory) throws Exception {
+        Path folder = Files.createDirectory(directory.resolve("app"));
+        Path entry = Files.writeString(folder.resolve("Entry.java"), """
+                package app;
+                class Entry { String word; }
+                """);
+        Path reader = Files.writeString(folder.resolve("Reader.java"), """
+                package app;
+                class Reader {
+                    char first(Entry entry) { return entry.word.charAt(0); }
+                }
+                """);
+        var graph = new CpgAdapter().translate(Set.of(entry, reader));
+
+        assertEquals(Map.of("charAt", "char"), callTypes(graph));
+    }
+
+    private static Map<String, String> callTypes(TranslationResult graph) {
+        return SubgraphWalker.INSTANCE.flattenAST(graph, node -> false).stream().filter(Call.class::isInstance).map(Call.class::cast)
                 .collect(Collectors.toMap(call -> call.getName().getLocalName(), call -> call.getType().getTypeName()));
-        assertEquals(Map.of("name", "java.lang.String", "trim", "java.lang.String", "hashCode", "int"), types);
     }
 }
