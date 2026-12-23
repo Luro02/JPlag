@@ -1,0 +1,30 @@
+package de.jplag.analysis.attribution;
+
+import java.util.HashSet;
+import java.util.Set;
+
+import de.jplag.Normalization;
+
+/**
+ * Names every normalization without which a pair is no longer matched, while all others stay enabled.
+ * <p>
+ * If two normalizations can replace each other, neither is named.
+ */
+public final class LeaveOneOut implements AttributionMethod {
+    @Override
+    public AttributionResult attribute(MatchingTrace trace) {
+        return pair -> {
+            Set<Normalization> result = new HashSet<>();
+
+            for (Normalization normalization : trace.enabledNormalizations()) {
+                Set<Normalization> others = new HashSet<>(trace.enabledNormalizations());
+                others.remove(normalization);
+                if (!trace.isMatchedWith(pair, others)) {
+                    result.add(normalization);
+                }
+            }
+
+            return result;
+        };
+    }
+}
