@@ -359,6 +359,15 @@ class TransformationConfigurationTest {
                 Collections.frequency(tokens(language, file, true), VARIABLE_DECL));
     }
 
+    @Test
+    void dfgNormalizationKeepsWritesReadOnlyByIfCondition() throws Exception {
+        Path file = source("IfCondition", "static int f(int x) { int r = 0; boolean flag = false; flag = x > 0; if (flag) { r = 1; } return r; }");
+        var language = new JavaCpgLanguage().withNormalizations(List.of(DFG_NORMALIZATION));
+
+        assertEquals(Collections.frequency(tokens(language, file, false), ASSIGNMENT),
+                Collections.frequency(tokens(language, file, true), ASSIGNMENT));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"int unused = next(seed).state;", "int unused = next(seed).child.state;", "next(seed).state = 2;",
             "next(seed).state += 2;"})

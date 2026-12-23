@@ -519,7 +519,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
         val seen = identitySetOf<Node>()
         val recordNode: (Node) -> Unit = { node -> if (seen.add(node)) relevantNodes.add(node) }
 
-        // A relevant loop evaluates its condition on every iteration, so the values read there are needed as well.
+        // A relevant loop or if depends on its condition, so the values read there are needed as well.
         // A condition can make a statement inside an enclosing loop relevant, so repeat until nothing new is added.
         var seeds: List<Node> = essentialNodesOut.filterNot(::isBlockStatement)
         do {
@@ -536,7 +536,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 if (parent is Expression) listOf(parent) else emptyList()
             })
 
-            seeds = relevantNodes.mapNotNull(::loopCondition).filterNot { it in seen }
+            seeds = relevantNodes.mapNotNull(::controlCondition).filterNot { it in seen }
         } while (seeds.isNotEmpty())
 
         return relevantNodes.sortedBy { it.location?.region }
@@ -557,10 +557,11 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
     }
 
 
-    private fun loopCondition(node: Node): Node? = when (node) {
+    private fun controlCondition(node: Node): Node? = when (node) {
         is While -> node.condition
         is DoWhile -> node.condition
         is For -> node.condition
+        is IfElse -> node.condition
         else -> null
     }
 
