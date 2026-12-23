@@ -7,6 +7,7 @@ import java.nio.charset.Charset;
 import org.slf4j.event.Level;
 
 import de.jplag.Language;
+import de.jplag.analysis.NormalizationAnalysisOptions;
 import de.jplag.clustering.ClusteringAlgorithm;
 import de.jplag.clustering.ClusteringOptions;
 import de.jplag.clustering.algorithm.InterClusterSimilarity;
@@ -308,6 +309,11 @@ public class CliOptions implements Runnable {
         @Option(names = {
                 "--normalization-analysis"}, description = "Run with optional normalizations disabled and enabled; report the enabled configuration.")
         public boolean enabled;
+
+        /** The attribution method applied by the normalization analysis. */
+        @Option(names = {
+                "--attribution-method"}, converter = AttributionMethodConverter.class, completionCandidates = AttributionMethodCandidates.class, description = "Method of the normalization analysis that names the normalizations responsible for matched tokens, one of: ${COMPLETION-CANDIDATES} (default: ${DEFAULT-VALUE}).")
+        public String attributionMethod = NormalizationAnalysisOptions.DEFAULT_ATTRIBUTION_METHOD;
 
     }
 

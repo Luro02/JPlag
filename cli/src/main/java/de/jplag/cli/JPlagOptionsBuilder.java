@@ -146,7 +146,7 @@ public class JPlagOptionsBuilder {
     private NormalizationAnalysisOptions getNormalizationAnalysisOptions() {
         CliOptions.NormalizationAnalysis options = this.cliOptions.normalizationAnalysis;
 
-        return new NormalizationAnalysisOptions().withEnabled(options.enabled);
+        return new NormalizationAnalysisOptions().withEnabled(options.enabled).withAttributionMethod(options.attributionMethod);
     }
 
     private FrequencyAnalysisOptions getFrequencyAnalysisOptions() {

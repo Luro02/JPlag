@@ -80,6 +80,9 @@ public record CliArgument<T>(String name, boolean isPositional) {
     /** Required number of merges. */
     public static CliArgument<Integer> REQUIRED_MERGES = new CliArgument<>("required-merges", false);
 
+    /** Attribution method of the normalization analysis. */
+    public static CliArgument<String> ATTRIBUTION_METHOD = new CliArgument<>("attribution-method", false);
+
     /** Bind address for report viewer. */
     public static CliArgument<String> HOST = new CliArgument<>("host", false);
 

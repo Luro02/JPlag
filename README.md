@@ -192,6 +192,13 @@ Frequency Analysis
                           (default: SIGMOID).
 
 Normalization Analysis
+      --attribution-method=<attributionMethod>
+                        Method of the normalization analysis that names the
+                          normalizations responsible for matched tokens, one
+                          of: capped-run-growth, direct-attribution,
+                          last-entry, leave-one-out,
+                          leave-one-out-or-last-entry, selection-gain (default:
+                          selection-gain).
       --normalization-analysis
                         Run with optional normalizations disabled and enabled;
                           report the enabled configuration.
