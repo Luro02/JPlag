@@ -6,6 +6,7 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import de.jplag.Normalization;
+import de.jplag.analysis.Correspondence;
 
 /**
  * The evidence about one comparison that an {@link AttributionMethod} bases its decision on.
@@ -15,6 +16,8 @@ import de.jplag.Normalization;
  * <p>
  * The minimum match length is always available. {@link #steps()} throws {@link AttributionUnavailableException} if the
  * recorded run cannot be computed.
+ * <p>
+ * Reruns compare the submissions again with only some of the normalizations enabled. They do not use the recorded run.
  */
 public interface MatchingTrace {
     /**
@@ -34,4 +37,18 @@ public interface MatchingTrace {
     default Set<Normalization> normalizationsWhere(Predicate<? super NormalizationStep> condition) {
         return steps().stream().filter(condition).map(NormalizationStep::normalization).collect(Collectors.toSet());
     }
+
+    /**
+     * @return the normalizations enabled for the compared submissions, in the order in which they are configured
+     */
+    List<Normalization> enabledNormalizations();
+
+    /**
+     * @param pair a token pair of the original comparison
+     * @param normalizations the normalizations to enable, a subset of {@link #enabledNormalizations()}. Only its content
+     * matters, the configured order is kept.
+     * @return whether the pair is matched when the submissions are compared with only these normalizations
+     * @throws AttributionUnavailableException if the rerun needed to tell this fails
+     */
+    boolean isMatchedWith(Correspondence pair, Set<Normalization> normalizations);
 }

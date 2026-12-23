@@ -6,6 +6,7 @@ package de.jplag.analysis.attribution;
  */
 public class AttributionUnavailableException extends RuntimeException {
     /**
+     * Constructs a new exception with the given message and cause (if available).
      * @param message what could not be computed
      * @param cause the failure that prevented it, or null if there is no underlying exception
      */

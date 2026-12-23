@@ -2,9 +2,12 @@ package de.jplag.analysis.attribution;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import de.jplag.JPlagComparison;
+import de.jplag.Normalization;
 import de.jplag.analysis.CheckpointComparison;
+import de.jplag.analysis.Correspondence;
 import de.jplag.options.JPlagOptions;
 
 /**
@@ -13,13 +16,15 @@ import de.jplag.options.JPlagOptions;
 final class CheckpointTrace implements MatchingTrace {
     private final JPlagComparison comparison;
     private final JPlagOptions options;
+    private final ConfigurationComparisons configurations;
 
     private List<NormalizationStep> steps;
     private IllegalArgumentException rejection;
 
-    CheckpointTrace(JPlagComparison comparison, JPlagOptions options) {
+    CheckpointTrace(JPlagComparison comparison, JPlagOptions options, ConfigurationComparisons configurations) {
         this.comparison = comparison;
         this.options = options;
+        this.configurations = configurations;
     }
 
     @Override
@@ -43,6 +48,16 @@ final class CheckpointTrace implements MatchingTrace {
         }
 
         return steps;
+    }
+
+    @Override
+    public List<Normalization> enabledNormalizations() {
+        return configurations.enabledNormalizations();
+    }
+
+    @Override
+    public boolean isMatchedWith(Correspondence pair, Set<Normalization> normalizations) {
+        return configurations.isMatchedWith(comparison, pair, normalizations);
     }
 
     private static List<NormalizationStep> stepsOf(CheckpointComparison checkpoints) {

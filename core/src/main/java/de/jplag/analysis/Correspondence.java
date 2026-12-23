@@ -25,7 +25,13 @@ public record Correspondence(String leftId, String rightId) {
         return fromComparison(comparison, comparison.firstSubmission());
     }
 
-    static Set<Correspondence> fromComparison(JPlagComparison comparison, Submission left) {
+    /**
+     * Extracts the matched pairs with a chosen orientation, as the comparison may have swapped its submissions.
+     * @param comparison the comparison to extract pairs from
+     * @param left the submission of the comparison whose tokens are on the left of each pair
+     * @return the matched pairs
+     */
+    public static Set<Correspondence> fromComparison(JPlagComparison comparison, Submission left) {
         boolean leftFirst = comparison.firstSubmission() == left;
         List<Token> leftTokens = left.getTokenList();
         List<Token> rightTokens = (leftFirst ? comparison.secondSubmission() : comparison.firstSubmission()).getTokenList();

@@ -10,6 +10,7 @@ import static de.jplag.java.JavaTokenType.J_YIELD;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 
 import java.nio.file.Path;
@@ -22,6 +23,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import de.jplag.JPlagComparison;
+import de.jplag.NormalizableLanguage;
 import de.jplag.Normalization;
 import de.jplag.Submission;
 import de.jplag.Token;
@@ -139,7 +141,7 @@ class RecordedRunAttributionTest {
     void directAttributionMatchesTheUnionOfNormalizationEffectsOfBothSubmissions() {
         var retyped = token("c", J_YIELD);
         var comparison = compare(List.of(a, b, retyped, end), other, List.of(a, b, c, end), change(FIRST, a, b, c, end));
-        var result = new DirectAttribution().attribute(new CheckpointTrace(comparison, options));
+        var result = new DirectAttribution().attribute(traceOf(comparison));
         Map<String, List<Normalization>> leftEffects = comparison.firstSubmission().getNormalizationEffects();
         Map<String, List<Normalization>> rightEffects = comparison.secondSubmission().getNormalizationEffects();
 
@@ -184,7 +186,12 @@ class RecordedRunAttributionTest {
      * Compares two submissions and records a history for both. The changes only affect the left submission.
      */
     private MatchingTrace trace(List<Token> baseline, List<Token> right, List<Token> compared, Change... changes) {
-        return new CheckpointTrace(compare(baseline, right, compared, changes), options);
+        return traceOf(compare(baseline, right, compared, changes));
+    }
+
+    private MatchingTrace traceOf(JPlagComparison comparison) {
+        var language = mock(NormalizableLanguage.class);
+        return new ConfigurationComparisons(language, options, List.of(), List.of(comparison)).trace(comparison);
     }
 
     private JPlagComparison compare(List<Token> baseline, List<Token> right, List<Token> compared, Change... changes) {
