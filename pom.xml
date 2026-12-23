@@ -91,7 +91,7 @@
         <version.icu-charset>79.1</version.icu-charset>
         <version.jaxen>2.0.6</version.jaxen>
         <version.jackson>3.3.0</version.jackson>
-        <version.javaparser>3.28.1</version.javaparser>
+        <version.javaparser>3.29.0</version.javaparser>
         <version.jdom>2.0.6.1</version.jdom>
         <version.jgrapht>1.5.3</version.jgrapht>
         <version.junit>6.1.3</version.junit>
