@@ -2,12 +2,15 @@ package de.jplag.analysis.attribution;
 
 import de.jplag.analysis.LocalRun;
 
+import com.google.auto.service.AutoService;
+
 /**
  * Names every normalization that brought a pair closer to being matched by lengthening the sequence of equal tokens
  * around it, see {@link LocalRun}.
  * <p>
  * Growth beyond the length needed for a match does not count.
  */
+@AutoService(AttributionMethod.class)
 public final class CappedRunGrowth implements AttributionMethod {
     @Override
     public AttributionResult attribute(MatchingTrace trace) {

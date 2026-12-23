@@ -13,11 +13,14 @@ import de.jplag.Token;
 import de.jplag.TokenType;
 import de.jplag.analysis.ComparisonCheckpoint;
 
+import com.google.auto.service.AutoService;
+
 /**
  * Names every normalization that added one of a pair's two tokens or changed its type.
  * <p>
  * If a token is removed and added again, the normalizations before the removal no longer count.
  */
+@AutoService(AttributionMethod.class)
 public final class DirectAttribution implements AttributionMethod {
     @Override
     public AttributionResult attribute(MatchingTrace trace) {

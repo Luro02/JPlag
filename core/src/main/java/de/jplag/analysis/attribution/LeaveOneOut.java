@@ -5,11 +5,14 @@ import java.util.Set;
 
 import de.jplag.Normalization;
 
+import com.google.auto.service.AutoService;
+
 /**
  * Names every normalization without which a pair is no longer matched, while all others stay enabled.
  * <p>
  * If two normalizations can replace each other, neither is named.
  */
+@AutoService(AttributionMethod.class)
 public final class LeaveOneOut implements AttributionMethod {
     @Override
     public AttributionResult attribute(MatchingTrace trace) {
