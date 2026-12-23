@@ -519,8 +519,8 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
         val seen = identitySetOf<Node>()
         val recordNode: (Node) -> Unit = { node -> if (seen.add(node)) relevantNodes.add(node) }
 
-        // A relevant loop or if depends on its condition, so the values read there are needed as well.
-        // A condition can make a statement inside an enclosing loop relevant, so repeat until nothing new is added.
+        // A relevant loop, if or try depends on what its header reads, so the values read there are needed as well.
+        // A header can make a statement inside an enclosing loop relevant, so repeat until nothing new is added.
         var seeds: List<Node> = essentialNodesOut.filterNot(::isBlockStatement)
         do {
             // block statements may have non-essential incoming dfg edges
@@ -536,7 +536,7 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                 if (parent is Expression) listOf(parent) else emptyList()
             })
 
-            seeds = relevantNodes.mapNotNull(::controlCondition).filterNot { it in seen }
+            seeds = relevantNodes.flatMap(::headerExpressions).filterNot { it in seen }
         } while (seeds.isNotEmpty())
 
         return relevantNodes.sortedBy { it.location?.region }
@@ -557,12 +557,14 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
     }
 
 
-    private fun controlCondition(node: Node): Node? = when (node) {
-        is While -> node.condition
-        is DoWhile -> node.condition
-        is For -> node.condition
-        is IfElse -> node.condition
-        else -> null
+    private fun headerExpressions(node: Node): List<Node> = when (node) {
+        is While -> listOfNotNull(node.condition)
+        is DoWhile -> listOfNotNull(node.condition)
+        is For -> listOfNotNull(node.condition)
+        is IfElse -> listOfNotNull(node.condition)
+        is ForEach -> listOfNotNull(node.iterable)
+        is Try -> node.resources
+        else -> emptyList()
     }
 
     private fun isBlockStatement(node: Node): Boolean {

@@ -369,6 +369,17 @@ class TransformationConfigurationTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"static int f(int[] x) { int r = 0; int[] k = null; k = x; for (int i : k) { r = r + 2; } return r; }",
+            "static int f(AutoCloseable x) throws Exception { int r = 0; AutoCloseable k = null; k = x; try (AutoCloseable c = k) { r = 1; } return r; }"})
+    void dfgNormalizationKeepsWritesReadOnlyByForEachOrTryHeader(String method) throws Exception {
+        Path file = source("Header", method);
+        var language = new JavaCpgLanguage().withNormalizations(List.of(DFG_NORMALIZATION));
+
+        assertEquals(Collections.frequency(tokens(language, file, false), ASSIGNMENT),
+                Collections.frequency(tokens(language, file, true), ASSIGNMENT));
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"int unused = next(seed).state;", "int unused = next(seed).child.state;", "next(seed).state = 2;",
             "next(seed).state += 2;"})
     void dfgNormalizationPreservesCallsInFieldReceivers(String statement) throws Exception {
