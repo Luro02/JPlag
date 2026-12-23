@@ -14,9 +14,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 
 import java.nio.file.Path;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -138,19 +136,11 @@ class RecordedRunAttributionTest {
     }
 
     @Test
-    void directAttributionMatchesTheUnionOfNormalizationEffectsOfBothSubmissions() {
+    void directAttributionNamesTheNormalizationThatRetypedAMatchedToken() {
         var retyped = token("c", J_YIELD);
-        var comparison = compare(List.of(a, b, retyped, end), other, List.of(a, b, c, end), change(FIRST, a, b, c, end));
-        var result = new DirectAttribution().attribute(traceOf(comparison));
-        Map<String, List<Normalization>> leftEffects = comparison.firstSubmission().getNormalizationEffects();
-        Map<String, List<Normalization>> rightEffects = comparison.secondSubmission().getNormalizationEffects();
+        var trace = trace(List.of(a, b, retyped, end), change(FIRST, a, b, c, end));
 
-        assertEquals(Set.of(FIRST), result.normalizationsFor(pairC));
-        for (Correspondence pair : Correspondence.fromComparison(comparison)) {
-            Set<Normalization> expected = new HashSet<>(leftEffects.getOrDefault(pair.leftId(), List.of()));
-            expected.addAll(rightEffects.getOrDefault(pair.rightId(), List.of()));
-            assertEquals(expected, result.normalizationsFor(pair));
-        }
+        assertEquals(Set.of(FIRST), new DirectAttribution().attribute(trace).normalizationsFor(pairC));
     }
 
     @Test

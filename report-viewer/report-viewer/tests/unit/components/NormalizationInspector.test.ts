@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { nextTick } from 'vue'
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type {
   NormalizationAnalysis,
   NormalizationRegion,
@@ -14,10 +13,6 @@ import NormalizationInspector from '../../../src/components/NormalizationInspect
 import { useNormalizationComparison } from '../../../src/components/useNormalizationComparison'
 
 enableAutoUnmount(afterEach)
-afterEach(() => {
-  vi.restoreAllMocks()
-  vi.useRealTimers()
-})
 
 const region: NormalizationRegion = {
   file: 'Example.java',
@@ -32,7 +27,6 @@ function token(index: number, location: NormalizationRegion | null = region): No
     type: `TYPE_${index}`,
     region: location,
     correspondenceKey: index,
-    transformations: ['REORDER'],
     fileEnd: false
   }
 }
@@ -80,9 +74,9 @@ function largeFixture() {
   const location = (line: number) => ({ ...region, startLine: line, endLine: line })
   props.files[0].data = Array.from({ length: 125 }, () => 'source').join('\n')
   props.submission.streams[0].tokens = [
-    { ...token(7, location(1)), transformations: [] },
+    token(7, location(1)),
     token(2, location(121)),
-    { ...token(8, location(125)), transformations: [] }
+    token(8, location(125))
   ]
 
   props.submission.streams = [props.submission.streams[0]]
@@ -95,14 +89,12 @@ function unchangedFixture(lineCount = 12) {
   )
   const tokens = Array.from({ length: lineCount }, (_, index) => ({
     ...token(index + 1, { ...region, startLine: index + 1, endLine: index + 1 }),
-    type: 'SAME',
-    transformations: []
+    type: 'SAME'
   }))
   props.submission.streams[0].tokens = tokens
   props.submission.streams[1].tokens = tokens.map((entry) => ({
     ...entry,
-    index: entry.index + 100,
-    transformations: entry.index === Math.ceil(lineCount / 2) ? ['REORDER'] : []
+    index: entry.index + 100
   }))
 
   return props
@@ -132,133 +124,6 @@ describe('NormalizationInspector', () => {
     expect(files.element).toHaveProperty('value', 'Example.java')
   })
 
-  it('shows only the transformation history heading and rule names in a compact hover tooltip', async () => {
-    vi.useFakeTimers()
-    const props = fixture()
-    props.submission.streams[0].tokens[0].transformations = ['REORDER', 'RENAME']
-    const wrapper = inspector(props)
-    try {
-      const chip = wrapper.get('[aria-label="Left token 7: TYPE_7"]')
-
-      const tooltipId = chip.attributes('aria-describedby')
-      expect(tooltipId).toBeTruthy()
-      const tooltip = document.getElementById(tooltipId)!
-      expect(tooltip).not.toBeNull()
-      expect(tooltip.parentElement).toBe(document.body)
-      expect(tooltip.getAttribute('role')).toBe('tooltip')
-      expect(tooltip.hidden).toBe(true)
-      expect(tooltip.querySelector('p')?.textContent).toBe('Transformation history')
-      expect(Array.from(tooltip.querySelectorAll('ul li'), (item) => item.textContent)).toEqual([
-        'REORDER',
-        'RENAME'
-      ])
-      expect(tooltip.textContent?.replace(/\s+/g, '')).toBe('TransformationhistoryREORDERRENAME')
-
-      expect(chip.attributes('title')).toBeUndefined()
-
-      const trigger = chip.element.parentElement!
-      trigger.dispatchEvent(new MouseEvent('mouseenter'))
-      await flushPromises()
-      expect(tooltip.hidden).toBe(false)
-      trigger.dispatchEvent(new MouseEvent('mouseleave'))
-      tooltip.dispatchEvent(new MouseEvent('mouseenter'))
-      await vi.runAllTimersAsync()
-      expect(tooltip.hidden).toBe(false)
-      tooltip.dispatchEvent(new MouseEvent('mouseleave'))
-      await vi.runAllTimersAsync()
-      expect(tooltip.hidden).toBe(true)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('copies the trigger theme and remeasures the tooltip from the viewport origin on each open', async () => {
-    const wrapper = inspector()
-    try {
-      const chip = wrapper.get('[aria-label="Left token 7: TYPE_7"]')
-      const trigger = chip.element.parentElement!
-      const tooltip = document.getElementById(chip.attributes('aria-describedby'))!
-      trigger.style.colorScheme = 'dark'
-      trigger.style.fontFamily = 'monospace'
-      const measuredPositions: string[] = []
-      vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 200, 100, 24))
-      vi.spyOn(tooltip, 'getBoundingClientRect').mockImplementation(() => {
-        measuredPositions.push(tooltip.style.left)
-        return new DOMRect(0, 0, 160, 50)
-      })
-      const computedStyle = window.getComputedStyle(trigger)
-
-      expect(tooltip.parentElement).toBe(document.body)
-      expect(tooltip.hidden).toBe(true)
-      trigger.dispatchEvent(new MouseEvent('mouseenter'))
-      await flushPromises()
-      expect(tooltip.hidden).toBe(false)
-      expect(tooltip.style.colorScheme).toBe(computedStyle.colorScheme)
-      expect(tooltip.style.fontFamily).toBe(computedStyle.fontFamily)
-      expect(tooltip.style.left).toBe('300px')
-      window.dispatchEvent(new Event('resize'))
-      await nextTick()
-      trigger.dispatchEvent(new MouseEvent('mouseenter'))
-      await flushPromises()
-      expect(measuredPositions).toEqual(['0px', '0px'])
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('opens history on focus, preserves token selection and highlighting, and closes on Escape', async () => {
-    const wrapper = mount(NormalizationInspector, { props: fixture(), attachTo: document.body })
-    try {
-      const chip = wrapper.get<HTMLButtonElement>('[aria-label="Left token 7: TYPE_7"]')
-      const tooltip = document.getElementById(chip.attributes('aria-describedby'))!
-      expect(tooltip).not.toBeNull()
-      expect(tooltip.hidden).toBe(true)
-      chip.element.focus()
-      await flushPromises()
-      expect(document.activeElement).toBe(chip.element)
-      expect(tooltip.hidden).toBe(false)
-      await chip.trigger('click')
-      expect(chip.attributes('aria-pressed')).toBe('true')
-      expect(wrapper.findAll('.token-chip.selected-token')).toHaveLength(4)
-      expect(markedSource(wrapper)).toEqual(['\t<b>&', 'abc', ''])
-      expect(wrapper.findAll('.selected-source-line')).toHaveLength(2)
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-      await nextTick()
-      expect(tooltip.hidden).toBe(true)
-      expect(chip.attributes('aria-pressed')).toBe('true')
-      expect(document.activeElement).toBe(chip.element)
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('omits tooltips and descriptions for ordinary tokens without history', async () => {
-    const props = fixture()
-    for (const stream of props.submission.streams) {
-      for (const entry of stream.tokens) entry.transformations = []
-    }
-    const wrapper = mount(NormalizationInspector, { props, attachTo: document.body })
-    try {
-      const chips = wrapper.findAll('.token-chip')
-      expect(chips.length).toBeGreaterThan(0)
-      for (const chip of chips) {
-        expect(chip.attributes('aria-describedby')).toBeUndefined()
-        expect(chip.attributes('title')).toBeUndefined()
-        expect(chip.find('[aria-label="Recorded transformation history"]').exists()).toBe(false)
-      }
-      expect(document.querySelector('[role="tooltip"]')).toBeNull()
-      const chip = wrapper.get<HTMLButtonElement>('[aria-label="Left token 7: TYPE_7"]')
-      chip.element.focus()
-      await flushPromises()
-      expect(chip.attributes('aria-describedby')).toBeUndefined()
-      await chip.trigger('click')
-      expect(chip.attributes('aria-pressed')).toBe('true')
-      expect(markedSource(wrapper)).toEqual(['\t<b>&', 'abc', ''])
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
   it('groups chips by starting source line, retaining indices and neutral many-to-many associations', async () => {
     const props = fixture()
     const tokens = props.submission.streams[0].tokens
@@ -274,9 +139,9 @@ describe('NormalizationInspector', () => {
         .get('[data-source-line="1"]')
         .findAll('[data-token-side="Left"]')
         .map((chip) => chip.text())
-    ).toEqual(['TYPE_7◇', 'TYPE_2◇'])
+    ).toEqual(['TYPE_7', 'TYPE_2'])
     expect(wrapper.get('[data-source-line="2"]').findAll('.token-chip')).toHaveLength(0)
-    expect(wrapper.get('[data-source-line="3"] [data-token-side="Left"]').text()).toBe('−TYPE_8◇')
+    expect(wrapper.get('[data-source-line="3"] [data-token-side="Left"]').text()).toBe('−TYPE_8')
     expect(wrapper.find('[aria-label="Left token 10: TYPE_10"]').exists()).toBe(false)
     expect(wrapper.findAll('.token-chip.grouped-token')).toHaveLength(0)
     expect(wrapper.findAll('.token-chip.changed-token')).toHaveLength(0)
@@ -318,7 +183,7 @@ describe('NormalizationInspector', () => {
     expect(wrapper.get('[data-source-line="0"]').text()).toContain(
       'Submission tokens without an available source line'
     )
-    expect(wrapper.get('[data-source-line="0"] [data-token-index="9"]').text()).toBe('TYPE_9◇')
+    expect(wrapper.get('[data-source-line="0"] [data-token-index="9"]').text()).toBe('TYPE_9')
     await wrapper.get('[aria-label="Left token 9: TYPE_9"]').trigger('click')
     await flushPromises()
     const unlocated = wrapper.get('[aria-label="Left token 9: TYPE_9"]')
@@ -397,10 +262,10 @@ describe('NormalizationInspector', () => {
     await wrapper.get('[aria-label="Left configuration"]').setValue('normalized')
     await wrapper.get('[aria-label="Right configuration"]').setValue('third')
 
-    expect(wrapper.get('[aria-label="Left token 20: TYPE_20"]').text()).toBe('~TYPE_20◇')
-    expect(wrapper.get('[aria-label="Right token 31: TYPE_31"]').text()).toBe('~TYPE_31◇')
-    expect(wrapper.get('[aria-label="Left token 22: TYPE_22"]').text()).toBe('−TYPE_22◇')
-    expect(wrapper.get('[aria-label="Right token 32: TYPE_32"]').text()).toBe('+TYPE_32◇')
+    expect(wrapper.get('[aria-label="Left token 20: TYPE_20"]').text()).toBe('~TYPE_20')
+    expect(wrapper.get('[aria-label="Right token 31: TYPE_31"]').text()).toBe('~TYPE_31')
+    expect(wrapper.get('[aria-label="Left token 22: TYPE_22"]').text()).toBe('−TYPE_22')
+    expect(wrapper.get('[aria-label="Right token 32: TYPE_32"]').text()).toBe('+TYPE_32')
 
     await wrapper.get('[aria-label="Left token 20: TYPE_20"]').trigger('click')
     expect(
@@ -427,8 +292,8 @@ describe('NormalizationInspector', () => {
     const wrapper = inspector(props)
 
     expect(wrapper.findAll('.changed-token')).toHaveLength(0)
-    expect(wrapper.findAll('.left-only-token').map((chip) => chip.text())).toEqual(['−TYPE_12◇'])
-    expect(wrapper.findAll('.right-only-token').map((chip) => chip.text())).toEqual(['+TYPE_25◇'])
+    expect(wrapper.findAll('.left-only-token').map((chip) => chip.text())).toEqual(['−TYPE_12'])
+    expect(wrapper.findAll('.right-only-token').map((chip) => chip.text())).toEqual(['+TYPE_25'])
     expect(wrapper.find('[aria-label="Left token 13: TYPE_13"]').exists()).toBe(false)
     await wrapper.get('[aria-label="Left token 9: TYPE_9"]').trigger('click')
     expect(wrapper.findAll('[aria-pressed="true"]')).toHaveLength(1)
@@ -484,67 +349,44 @@ describe('NormalizationInspector', () => {
     expect(wrapper.find('[aria-label="Selected token"]').exists()).toBe(false)
   })
 
-  it.each([false, true])(
-    'reverses status prefixes independently of transformation history (%s)',
-    async (withHistory) => {
-      const props = fixture()
-      props.submission.streams[0].tokens = [token(7), token(8), { ...token(9), type: 'SAME' }]
-      props.submission.streams[1].tokens = [
-        { ...token(20), correspondenceKey: 7 },
-        token(22),
-        { ...token(23), type: 'SAME', correspondenceKey: 9 }
-      ]
-      for (const stream of props.submission.streams) {
-        for (const entry of stream.tokens) entry.transformations = withHistory ? ['REORDER'] : []
-      }
+  it('reverses status prefixes with the sides', async () => {
+    const props = fixture()
+    props.submission.streams[0].tokens = [token(7), token(8), { ...token(9), type: 'SAME' }]
+    props.submission.streams[1].tokens = [
+      { ...token(20), correspondenceKey: 7 },
+      token(22),
+      { ...token(23), type: 'SAME', correspondenceKey: 9 }
+    ]
+    const wrapper = inspector(props)
+    const expectChip = (
+      side: string,
+      index: number,
+      type: string,
+      prefix: string,
+      className: string
+    ) => {
+      const chip = wrapper.get(`[aria-label="${side} token ${index}: ${type}"]`)
+      expect(chip.text()).toBe(`${prefix}${type}`)
 
-      const wrapper = inspector(props)
-      const history = withHistory ? '◇' : ''
-      const expectChip = (
-        side: string,
-        index: number,
-        type: string,
-        prefix: string,
-        className: string
-      ) => {
-        const chip = wrapper.get(`[aria-label="${side} token ${index}: ${type}"]`)
-        expect(chip.text()).toBe(`${prefix}${type}${history}`)
-
-        expect(chip.classes()).toContain(className)
-        expect(chip.find('[aria-label="Recorded transformation history"]').exists()).toBe(
-          withHistory
-        )
-      }
-      for (const reversed of [false, true]) {
-        if (reversed) await wrapper.get('[aria-label="Left configuration"]').setValue('normalized')
-        expectChip(
-          'Left',
-          reversed ? 22 : 8,
-          reversed ? 'TYPE_22' : 'TYPE_8',
-          '−',
-          'left-only-token'
-        )
-        expectChip(
-          'Right',
-          reversed ? 8 : 22,
-          reversed ? 'TYPE_8' : 'TYPE_22',
-          '+',
-          'right-only-token'
-        )
-        expectChip('Left', reversed ? 20 : 7, reversed ? 'TYPE_20' : 'TYPE_7', '~', 'changed-token')
-        expectChip(
-          'Right',
-          reversed ? 7 : 20,
-          reversed ? 'TYPE_7' : 'TYPE_20',
-          '~',
-          'changed-token'
-        )
-        const unchanged = wrapper.get(`[aria-label="Left token ${reversed ? 23 : 9}: SAME"]`)
-        expect(unchanged.text()).toBe(`SAME${history}`)
-        expect(unchanged.classes()).not.toContain('changed-token')
-      }
+      expect(chip.classes()).toContain(className)
     }
-  )
+    for (const reversed of [false, true]) {
+      if (reversed) await wrapper.get('[aria-label="Left configuration"]').setValue('normalized')
+      expectChip('Left', reversed ? 22 : 8, reversed ? 'TYPE_22' : 'TYPE_8', '−', 'left-only-token')
+      expectChip(
+        'Right',
+        reversed ? 8 : 22,
+        reversed ? 'TYPE_8' : 'TYPE_22',
+        '+',
+        'right-only-token'
+      )
+      expectChip('Left', reversed ? 20 : 7, reversed ? 'TYPE_20' : 'TYPE_7', '~', 'changed-token')
+      expectChip('Right', reversed ? 7 : 20, reversed ? 'TYPE_7' : 'TYPE_20', '~', 'changed-token')
+      const unchanged = wrapper.get(`[aria-label="Left token ${reversed ? 23 : 9}: SAME"]`)
+      expect(unchanged.text()).toBe('SAME')
+      expect(unchanged.classes()).not.toContain('changed-token')
+    }
+  })
 
   it('keeps metadata selectable without pairs and exposes a single exported stream', async () => {
     const props = fixture()
@@ -604,7 +446,7 @@ describe('NormalizationInspector', () => {
     expect(wrapper.findAll('[aria-pressed="true"]')).toHaveLength(1)
   })
 
-  it('folds unchanged stretches by default despite provenance differences, with show and hide controls', async () => {
+  it('folds unchanged stretches by default, with show and hide controls', async () => {
     const wrapper = inspector(unchangedFixture())
     expect(
       wrapper.findAll('[data-source-line]').map((row) => row.attributes('data-source-line'))
@@ -618,8 +460,6 @@ describe('NormalizationInspector', () => {
     expect(fold.text()).toContain('Hide 8 unchanged source lines (3–10)')
     expect(fold.attributes('aria-expanded')).toBe('true')
     expect(wrapper.findAll('[data-source-line]')).toHaveLength(12)
-    expect(wrapper.get('[aria-label="Right token 106: SAME"]').text()).toContain('◇')
-    expect(wrapper.get('[aria-label="Left token 6: SAME"]').text()).not.toContain('◇')
     expect(wrapper.findAll('tbody tr')).toHaveLength(13)
     const chip = wrapper.get('[aria-label="Right token 106: SAME"]')
     await chip.trigger('click')

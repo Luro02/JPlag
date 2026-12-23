@@ -24,7 +24,6 @@ function view(index: number, location: NormalizationRegion | null = region): Tok
       region: location,
       correspondenceKey: index,
       type: 'SAME',
-      transformations: [],
       fileEnd: false
     },
     symbol: '',

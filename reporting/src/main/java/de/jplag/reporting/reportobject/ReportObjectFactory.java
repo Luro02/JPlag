@@ -139,7 +139,7 @@ public class ReportObjectFactory {
             String id = submissionToIdFunction.apply(submission);
             Map<Path, String> files = copySubmissionFiles(submission, language);
             Map<String, Integer> keys = new HashMap<>();
-            var tokens = TokenData.capture(submission.getTokenList(), Map.of());
+            var tokens = TokenData.capture(submission.getTokenList());
             var comparisonWriter = ReportTokenSerializer.writer(files, keys, true);
             resultWriter.writeStringEntry(comparisonWriter.writeValueAsString(tokens), RelativePath.of("tokens", id + ".json"));
 

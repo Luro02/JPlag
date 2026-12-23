@@ -51,7 +51,6 @@ test('inspects optional normalization streams and restores the ordinary comparis
       type: 'TOKEN_0',
       region,
       correspondenceKey: 0,
-      transformations: [],
       fileEnd: false
     },
     {
@@ -59,7 +58,6 @@ test('inspects optional normalization streams and restores the ordinary comparis
       type: 'FILE_END',
       region: null,
       correspondenceKey: 1,
-      transformations: [],
       fileEnd: true
     },
     {
@@ -67,7 +65,6 @@ test('inspects optional normalization streams and restores the ordinary comparis
       type: 'TOKEN_2',
       region,
       correspondenceKey: 0,
-      transformations: ['REORDER', 'RENAME'],
       fileEnd: false
     }
   ]
@@ -99,23 +96,7 @@ test('inspects optional normalization streams and restores the ordinary comparis
     name: 'Left token 2: TOKEN_2',
     exact: true
   })
-  await expect(selectedToken).toHaveText('TOKEN_2◇')
-
-  await expect(selectedToken).not.toHaveAttribute('title')
-
-  const tooltipId = await selectedToken.getAttribute('aria-describedby')
-  expect(tooltipId).toBeTruthy()
-  const historyTooltip = page.locator(`[id="${tooltipId}"]`)
-  await selectedToken.focus()
-  await expect(historyTooltip).toBeVisible()
-  await expect(historyTooltip).toHaveAttribute('role', 'tooltip')
-
-  await expect(historyTooltip).toHaveText(/^\s*Transformation history\s*REORDER\s*RENAME\s*$/)
-
-  await selectedToken.press('Escape')
-  await expect(historyTooltip).toBeHidden()
-  await expect(selectedToken).toBeFocused()
-  await expect(selectedToken).toHaveAttribute('aria-pressed', 'true')
+  await expect(selectedToken).toHaveText('TOKEN_2')
 
   await expect(inspector.getByRole('combobox', { name: 'Source file', exact: true })).toHaveValue(
     region.file

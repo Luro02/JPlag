@@ -45,7 +45,6 @@ export interface NormalizationToken {
    * many-to-many groups.
    */
   correspondenceKey: number
-  transformations: string[]
   fileEnd: boolean
 }
 

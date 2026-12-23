@@ -26,7 +26,7 @@ public final class ReportTokenSerializer extends StdSerializer<TokenData> {
      * @param files original source paths mapped to their archive paths
      * @param keys correspondence keys owned by this submission's export. Write the comparison stream first so its keys
      * match its indices.
-     * @param comparisonStream whether to emit explicit comparison indices or the normalization attribution
+     * @param comparisonStream whether to emit explicit comparison indices
      * @return the writer for this archive entry
      */
     public static ObjectWriter writer(Map<Path, String> files, Map<String, Integer> keys, boolean comparisonStream) {
@@ -47,9 +47,6 @@ public final class ReportTokenSerializer extends StdSerializer<TokenData> {
         writeRegion(token.region(), archive.files(), generator);
         generator.writeBooleanProperty("fileEnd", token.fileEnd());
         generator.writeNumberProperty("correspondenceKey", key);
-        if (!archive.comparisonStream()) {
-            generator.writePOJOProperty("transformations", token.transformations());
-        }
         generator.writeEndObject();
     }
 

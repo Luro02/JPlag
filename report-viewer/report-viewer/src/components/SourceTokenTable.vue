@@ -101,44 +101,22 @@
           <template v-for="side in sides" :key="side">
             <td class="border-l border-gray-200 p-1 align-top dark:border-gray-700">
               <div class="flex flex-wrap gap-x-2 gap-y-1">
-                <ToolTipComponent
+                <button
                   v-for="{ token, symbol, className } in row.tokens[side]"
                   :key="token.index"
-                  compact
-                  :show-info-symbol="false"
+                  type="button"
+                  :data-token-side="side"
+                  :data-token-index="token.index"
+                  :aria-label="`${side} token ${token.index}: ${token.type}`"
+                  :aria-pressed="highlighted[side].has(token.index)"
+                  class="token-chip rounded px-1.5 py-1 text-left font-mono text-[11px]"
+                  :class="[className, { 'selected-token': highlighted[side].has(token.index) }]"
+                  @click="emit('token', side, token)"
                 >
-                  <template #default="{ tooltipId }">
-                    <button
-                      type="button"
-                      :data-token-side="side"
-                      :data-token-index="token.index"
-                      :aria-label="`${side} token ${token.index}: ${token.type}`"
-                      :aria-pressed="highlighted[side].has(token.index)"
-                      :aria-describedby="tooltipId"
-                      class="token-chip rounded px-1.5 py-1 text-left font-mono text-[11px]"
-                      :class="[className, { 'selected-token': highlighted[side].has(token.index) }]"
-                      @click="emit('token', side, token)"
-                    >
-                      <span v-if="symbol" class="token-prefix mr-1" aria-hidden="true">{{
-                        symbol
-                      }}</span
-                      >{{ token.type
-                      }}<span
-                        v-if="token.transformations.length"
-                        class="ml-1.5 text-[10px] text-violet-600 dark:text-violet-300"
-                        role="img"
-                        aria-label="Recorded transformation history"
-                        >◇</span
-                      >
-                    </button>
-                  </template>
-                  <template v-if="token.transformations.length" #tooltip>
-                    <p class="mb-1.5 text-[11px] font-medium opacity-70">Transformation history</p>
-                    <ul class="space-y-1">
-                      <li v-for="name in token.transformations" :key="name">{{ name }}</li>
-                    </ul>
-                  </template>
-                </ToolTipComponent>
+                  <span v-if="symbol" class="token-prefix mr-1" aria-hidden="true">{{
+                    symbol
+                  }}</span>{{ token.type }}
+                </button>
               </div>
             </td>
           </template>
@@ -150,7 +128,6 @@
 
 <script setup lang="ts">
 import type { NormalizationConfiguration, NormalizationToken } from '@jplag/model'
-import { ToolTipComponent } from '@jplag/ui-components/base'
 import type { FoldRow, SourceRow } from './SourceRows'
 import { sides, type Side, type useNormalizationComparison } from './useNormalizationComparison'
 

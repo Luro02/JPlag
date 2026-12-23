@@ -14,7 +14,6 @@ function token(index: number, line = index + 1): NormalizationToken {
       endLine: line,
       endColumn: 4
     },
-    transformations: [],
     fileEnd: false
   }
 }
@@ -23,9 +22,9 @@ function group(left: number[], right: number[]): NormalizationGroup {
 }
 
 describe('unchangedTokenPositions', () => {
-  it('ignores provenance and index shifts from removals or unmatched insertions', () => {
+  it('ignores index shifts from removals or unmatched insertions', () => {
     const left = [token(0), token(4), token(9)]
-    const right = [{ ...token(20, 5), transformations: ['REORDER'] }, token(21, 7), token(30, 10)]
+    const right = [token(20, 5), token(21, 7), token(30, 10)]
     const unchanged = unchangedTokenPositions(left, right, [group([9], [30]), group([4], [20])])
     expect(unchanged.Left).toEqual(new Set([4, 9]))
     expect(unchanged.Right).toEqual(new Set([20, 30]))

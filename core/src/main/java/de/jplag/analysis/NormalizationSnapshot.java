@@ -11,7 +11,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.SequencedMap;
 
-import de.jplag.Normalization;
 import de.jplag.SharedTokenType;
 import de.jplag.SubmissionSet;
 import de.jplag.Token;
@@ -41,13 +40,13 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
      * Captures a prepared configuration while its submissions still hold the streams for that run.
      * @param configuration metadata describing the run
      * @param submissions prepared submissions for this configuration
-     * @return the token streams and attributed transformation names for the configuration
+     * @return the token streams of the configuration
      */
     public static CapturedRun capture(Configuration configuration, SubmissionSet submissions) {
         Map<Path, List<TokenData>> streams = new LinkedHashMap<>();
         for (var submission : submissions.getSubmissions()) {
             Path root = submission.getRoot().toAbsolutePath().normalize();
-            streams.put(root, TokenData.capture(submission.getTokenList(), submission.getNormalizationEffects()));
+            streams.put(root, TokenData.capture(submission.getTokenList()));
         }
         return new CapturedRun(configuration, streams);
     }
@@ -127,29 +126,15 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
      * Detached metadata for a single token.
      * @param type token type name (enum constant name or type description)
      * @param region source code span, or {@code null} for {@code FILE_END} or synthetic tokens without a location
-     * @param transformations names of recorded normalizations that added or changed this token
      * @param fileEnd {@code true} if this token marks the end of a file
      * @param identity the identity within the submission, including for file-end tokens
      */
-    public record TokenData(String type, SourceRegion region, List<String> transformations, boolean fileEnd, String identity) {
-        /**
-         * Defensively copies the captured data.
-         * @param type token type name (enum constant name or type description)
-         * @param region source code span, or {@code null} for {@code FILE_END} or synthetic tokens without a location
-         * @param transformations names of transformations that produced or modified this token
-         * @param fileEnd {@code true} if this token marks the end of a file
-         * @param identity stable occurrence identity for this submission
-         */
-        public TokenData {
-            transformations = List.copyOf(transformations);
-        }
-
+    public record TokenData(String type, SourceRegion region, boolean fileEnd, String identity) {
         /**
          * @param tokens tokens in stream order, each with a unique, assigned identity
-         * @param transformations recorded normalizations by token identity, stored by name
          * @return detached token metadata in stream order
          */
-        public static List<TokenData> capture(Collection<? extends Token> tokens, Map<String, List<Normalization>> transformations) {
+        public static List<TokenData> capture(Collection<? extends Token> tokens) {
             var identities = new HashSet<String>();
             List<TokenData> captured = new ArrayList<>(tokens.size());
             for (Token token : tokens) {
@@ -160,8 +145,7 @@ public record NormalizationSnapshot(List<Configuration> configurations, String b
                 boolean fileEnd = token.getType() == SharedTokenType.FILE_END;
                 SourceRegion region = fileEnd ? null : SourceRegion.from(token).orElse(null);
                 String type = token.getType() instanceof Enum<?> value ? value.name() : token.getType().getDescription();
-                List<String> names = transformations.getOrDefault(identity, List.of()).stream().map(Normalization::name).toList();
-                captured.add(new TokenData(type, region, names, fileEnd, identity));
+                captured.add(new TokenData(type, region, fileEnd, identity));
             }
             return List.copyOf(captured);
         }

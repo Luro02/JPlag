@@ -22,7 +22,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.zip.ZipFile;
 
@@ -44,7 +43,6 @@ import de.jplag.analysis.NormalizationAnalysis;
 import de.jplag.analysis.NormalizationSnapshot;
 import de.jplag.analysis.NormalizationSnapshot.CapturedRun;
 import de.jplag.analysis.NormalizationSnapshot.Configuration;
-import de.jplag.analysis.delta.DeltaRecorder;
 import de.jplag.exceptions.FileException;
 import de.jplag.java.JavaLanguage;
 import de.jplag.options.JPlagOptions;
@@ -173,7 +171,7 @@ class NormalizationReportWriterTest {
         assertEquals(7, reportingStream.size());
         for (JsonNode stream : data.get("streams")) {
             for (JsonNode token : stream) {
-                assertEquals(Set.of("type", "region", "transformations", "fileEnd", "correspondenceKey"), fields(token));
+                assertEquals(Set.of("type", "region", "fileEnd", "correspondenceKey"), fields(token));
                 if (token.get("fileEnd").asBoolean()) {
                     assertTrue(token.get("region").isNull());
                     assertTrue(token.get("correspondenceKey").isIntegralNumber());
@@ -182,11 +180,9 @@ class NormalizationReportWriterTest {
         }
         assertEquals("statement description", tokens.get(0).get("type").asText());
         assertFalse(tokens.get(0).get("fileEnd").asBoolean());
-        assertTrue(tokens.get(0).get("transformations").isEmpty());
         assertEquals("FILE_END", tokens.get(1).get("type").asText());
         assertTrue(tokens.get(1).get("fileEnd").asBoolean());
         assertTrue(tokens.get(1).get("region").isNull());
-        assertTrue(reportingStream.get(0).get("transformations").isEmpty());
         JsonNode region = tokens.get(0).get("region");
         assertEquals(Set.of("file", "startLine", "startColumn", "endLine", "endColumn"), fields(region));
         assertEquals("first/nested/Main.java", region.get("file").asText());
@@ -265,44 +261,6 @@ class NormalizationReportWriterTest {
     }
 
     @Test
-    void exportsRecordedEffectsInTokenTransformationLists() throws Exception {
-        var first = spy(submission("first"));
-        var second = submission("second");
-        Path file = first.getFiles().iterator().next();
-        Token original = token(file, 1, "changed");
-        Token unchanged = token(file, 3, "unchanged");
-        Token removed = token(file, 5, "removed");
-        Token changed = token(() -> "rewritten statement", file, 1, "changed");
-        Token added = token(file, 4, "added");
-        Token fileEnd = fileEnd(file);
-        List<Token> before = List.of(original, unchanged, removed, fileEnd);
-        List<Token> after = List.of(changed, unchanged, added, fileEnd);
-
-        first.setTokenList(before);
-        Path secondFile = second.getFiles().iterator().next();
-        second.setTokenList(List.of(token(secondFile, 1, "main-statement"), token(secondFile, 3, "second-statement"), fileEnd(secondFile)));
-        var baseline = capture(0, List.of(), result(false, first, second));
-        var recorder = new DeltaRecorder();
-        recorder.initialize(() -> before);
-        recorder.record(() -> "rewrite", () -> after);
-        first.setTokenList(after);
-        doReturn(Optional.of(recorder.complete())).when(first).getNormalizationHistory();
-        var reporting = result(true, first, second);
-        var normalized = capture(1, List.of("rewrite"), reporting);
-        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized)));
-
-        var writer = export(reporting);
-
-        JsonNode payload = json(writer, "normalization/first.json");
-        assertEquals(Set.of("streams"), fields(payload));
-        JsonNode tokens = payload.at("/streams/configuration-1");
-        JsonNode rewrite = MAPPER.valueToTree(List.of("rewrite"));
-        assertEquals(rewrite, tokens.get(0).get("transformations"));
-        assertTrue(tokens.get(1).get("transformations").isEmpty());
-        assertEquals(rewrite, tokens.get(2).get("transformations"));
-    }
-
-    @Test
     void exportsAttributedNormalizationsOfEachMatch() throws Exception {
         var first = submission("first");
         var second = submission("second");
@@ -363,7 +321,7 @@ class NormalizationReportWriterTest {
         assertEquals(sameRegionKey, reportingTokens.get(1).get("correspondenceKey"));
 
         assertEquals(Set.of("streams"), fields(data));
-        assertEquals(Set.of("type", "region", "transformations", "fileEnd", "correspondenceKey"), fields(baselineToken));
+        assertEquals(Set.of("type", "region", "fileEnd", "correspondenceKey"), fields(baselineToken));
         assertFalse(data.toString().contains("private-node-anchor"));
     }
 

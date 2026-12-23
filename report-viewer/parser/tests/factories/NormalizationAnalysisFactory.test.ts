@@ -49,7 +49,6 @@ describe('NormalizationAnalysisFactory', () => {
               type: 'DECL',
               region,
               correspondenceKey: 42,
-              transformations: ['SORT', 'SORT'],
               fileEnd: false
             },
             {
@@ -57,7 +56,6 @@ describe('NormalizationAnalysisFactory', () => {
               type: 'DECL',
               region,
               correspondenceKey: 42,
-              transformations: [],
               fileEnd: false
             },
             {
@@ -65,7 +63,6 @@ describe('NormalizationAnalysisFactory', () => {
               type: 'FILE_END',
               region: null,
               correspondenceKey: 43,
-              transformations: [],
               fileEnd: true
             }
           ]
@@ -78,7 +75,6 @@ describe('NormalizationAnalysisFactory', () => {
               type: 'SYNTHETIC',
               region: null,
               correspondenceKey: 42,
-              transformations: ['INSERT'],
               fileEnd: false
             },
             {
@@ -86,7 +82,6 @@ describe('NormalizationAnalysisFactory', () => {
               type: 'FILE_END',
               region: { ...region, file: 'files/submission/Other.java' },
               correspondenceKey: 44,
-              transformations: [],
               fileEnd: true
             }
           ]
@@ -131,7 +126,6 @@ describe('NormalizationAnalysisFactory', () => {
       type: 'CALL',
       region: null,
       correspondenceKey: 3,
-      transformations: [],
       fileEnd: false
     }
     const json = JSON.stringify({ streams: { baseline: [], normalized: [token, token] } })
