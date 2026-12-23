@@ -43,7 +43,6 @@ import com.github.javaparser.resolution.MethodAmbiguityException
 import com.github.javaparser.resolution.UnsolvedSymbolException
 import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration
-import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration
 import com.github.javaparser.resolution.logic.FunctionalInterfaceLogic
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedType
@@ -795,13 +794,15 @@ class ExpressionHandler(lang: JavaLanguageFrontend) :
         // If the name resolves to a value (e.g., a variable or a field), it is not a type
         val isValue =
             try {
-                // JPlag: Fraunhofer-AISEC/cpg#3177. With JavaParser 3.29.0, resolve() also returns types.
-                when (scope) {
-                    is NameExpr -> scope.resolve()
-                    is FieldAccessExpr -> scope.resolve()
-                    else -> return null
-                } is
-                    ResolvedValueDeclaration
+                // JPlag: Fraunhofer-AISEC/cpg#3167. With JavaParser 3.29.0, resolve() also returns types.
+                val resolved =
+                    when (scope) {
+                        is NameExpr -> scope.resolve()
+                        is FieldAccessExpr -> scope.resolve()
+                        else -> return null
+                    }
+                // Newer JavaParser versions also resolve names of types
+                !resolved.isType()
             } catch (ex: RuntimeException) {
                 log.debug("Could not resolve scope {} as a value: {}", scope, ex.message)
                 false
