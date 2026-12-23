@@ -7,6 +7,14 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import de.jplag.analysis.attribution.methods.CappedRunGrowth;
+import de.jplag.analysis.attribution.methods.DirectAttribution;
+import de.jplag.analysis.attribution.methods.LastEntry;
+import de.jplag.analysis.attribution.methods.LeaveOneOut;
+import de.jplag.analysis.attribution.methods.LeaveOneOutOrLastEntry;
+import de.jplag.analysis.attribution.methods.ReplayAblation;
+import de.jplag.analysis.attribution.methods.SelectionGain;
+
 class AttributionMethodsTest {
     @Test
     void findsEveryMethodUnderItsIdentifier() {

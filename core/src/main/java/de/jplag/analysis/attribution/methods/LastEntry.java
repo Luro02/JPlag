@@ -1,6 +1,11 @@
-package de.jplag.analysis.attribution;
+package de.jplag.analysis.attribution.methods;
 
 import java.util.Set;
+
+import de.jplag.analysis.attribution.AttributionMethod;
+import de.jplag.analysis.attribution.AttributionResult;
+import de.jplag.analysis.attribution.MatchingTrace;
+import de.jplag.analysis.attribution.NormalizationStep;
 
 import com.google.auto.service.AutoService;
 

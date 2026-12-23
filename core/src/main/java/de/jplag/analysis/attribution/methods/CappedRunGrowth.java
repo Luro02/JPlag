@@ -1,6 +1,9 @@
-package de.jplag.analysis.attribution;
+package de.jplag.analysis.attribution.methods;
 
 import de.jplag.analysis.LocalRun;
+import de.jplag.analysis.attribution.AttributionMethod;
+import de.jplag.analysis.attribution.AttributionResult;
+import de.jplag.analysis.attribution.MatchingTrace;
 
 import com.google.auto.service.AutoService;
 

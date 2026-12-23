@@ -1,4 +1,4 @@
-package de.jplag.analysis.attribution;
+package de.jplag.analysis.attribution.methods;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -12,6 +12,10 @@ import de.jplag.SharedTokenType;
 import de.jplag.Token;
 import de.jplag.TokenType;
 import de.jplag.analysis.ComparisonCheckpoint;
+import de.jplag.analysis.attribution.AttributionMethod;
+import de.jplag.analysis.attribution.AttributionResult;
+import de.jplag.analysis.attribution.MatchingTrace;
+import de.jplag.analysis.attribution.NormalizationStep;
 
 import com.google.auto.service.AutoService;
 

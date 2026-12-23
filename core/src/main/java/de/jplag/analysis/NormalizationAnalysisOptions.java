@@ -1,7 +1,7 @@
 package de.jplag.analysis;
 
 import de.jplag.analysis.attribution.AttributionMethod;
-import de.jplag.analysis.attribution.SelectionGain;
+import de.jplag.analysis.attribution.methods.SelectionGain;
 
 import io.soabase.recordbuilder.core.RecordBuilder;
 

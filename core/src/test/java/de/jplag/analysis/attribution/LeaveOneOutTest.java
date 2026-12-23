@@ -15,6 +15,10 @@ import org.junit.jupiter.api.Test;
 
 import de.jplag.JPlagComparison;
 import de.jplag.Submission;
+import de.jplag.analysis.attribution.methods.LeaveOneOut;
+import de.jplag.analysis.attribution.methods.LeaveOneOutOrLastEntry;
+import de.jplag.analysis.attribution.methods.ReplayAblation;
+import de.jplag.analysis.attribution.methods.SelectionGain;
 import de.jplag.exceptions.ExitException;
 
 class LeaveOneOutTest {
