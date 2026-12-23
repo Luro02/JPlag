@@ -928,8 +928,18 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
                     statement.initializerStatement,
                     statement.condition,
                     statement.iterationStatement
-                ).toMutableList()
+                ).flatMap {
+                    // The assignments of a comma-separated header must be movable individually.
+                    if (it is ExpressionList) getMovableStatements(it, statement, parentInfo, depth + 1) else listOf(it)
+                }.toMutableList()
                 result.addAll(getMovableStatements(statement.statement, statement, parentInfo, depth + 1))
+                result
+            }
+
+            is ExpressionList -> {
+                val result = statement.expressions.flatMap { getMovableStatements(it, statement, parentInfo, depth + 1) }
+                    .toMutableList()
+                result.add(statement)
                 result
             }
 

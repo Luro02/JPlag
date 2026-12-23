@@ -349,6 +349,16 @@ class TransformationConfigurationTest {
                 Collections.frequency(tokens(language, file, true), ASSIGNMENT));
     }
 
+    @Test
+    void dfgNormalizationKeepsDeclarationsAssignedInForHeader() throws Exception {
+        Path file = source("ForHeader", "static int last(int first, int elems) { int last = 0; int j; int i; "
+                + "for (i = first, j = elems - 1; i != 0 && j >= 0; i = i - 1, j--) { last = j; } return last; }");
+        var language = new JavaCpgLanguage().withNormalizations(List.of(DFG_NORMALIZATION));
+
+        assertEquals(Collections.frequency(tokens(language, file, false), VARIABLE_DECL),
+                Collections.frequency(tokens(language, file, true), VARIABLE_DECL));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"int unused = next(seed).state;", "int unused = next(seed).child.state;", "next(seed).state = 2;",
             "next(seed).state += 2;"})
