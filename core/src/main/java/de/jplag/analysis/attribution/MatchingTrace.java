@@ -1,6 +1,11 @@
 package de.jplag.analysis.attribution;
 
 import java.util.List;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+
+import de.jplag.Normalization;
 
 /**
  * The evidence about one comparison that an {@link AttributionMethod} bases its decision on.
@@ -21,4 +26,12 @@ public interface MatchingTrace {
      * @return the recorded normalizations in the order they ran, each with the states of the comparison before and after it
      */
     List<NormalizationStep> steps();
+
+    /**
+     * @param condition tells which steps to select
+     * @return the normalizations of all recorded steps that meet the condition
+     */
+    default Set<Normalization> normalizationsWhere(Predicate<? super NormalizationStep> condition) {
+        return steps().stream().filter(condition).map(NormalizationStep::normalization).collect(Collectors.toSet());
+    }
 }

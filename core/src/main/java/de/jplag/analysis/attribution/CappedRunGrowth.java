@@ -1,9 +1,5 @@
 package de.jplag.analysis.attribution;
 
-import java.util.HashSet;
-import java.util.Set;
-
-import de.jplag.Normalization;
 import de.jplag.analysis.LocalRun;
 
 /**
@@ -15,17 +11,9 @@ import de.jplag.analysis.LocalRun;
 public final class CappedRunGrowth implements AttributionMethod {
     @Override
     public AttributionResult attribute(MatchingTrace trace) {
-        return pair -> {
-            Set<Normalization> result = new HashSet<>();
-
-            for (NormalizationStep step : trace.steps()) {
-                int before = step.before().runLength(pair);
-                if (before < trace.minimumMatchLength() && step.after().runLength(pair) > before) {
-                    result.add(step.normalization());
-                }
-            }
-
-            return result;
-        };
+        return pair -> trace.normalizationsWhere(step -> {
+            int before = step.before().runLength(pair);
+            return before < trace.minimumMatchLength() && step.after().runLength(pair) > before;
+        });
     }
 }
