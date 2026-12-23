@@ -801,8 +801,7 @@ public class TransformationRepository {
             public MultiGraphPattern build() {
                 return multiRoot(wildcardParent(MemberCall.class, MEMBER_CALL,
                         related1ToN(CALL_EXPRESSION__INVOKES, Method.class, METHOD_DECLARATION,
-                                property(or(attributeToStringEquals(NODE__NAME, "Optional.of"),
-                                        attributeToStringEquals(NODE__NAME, "java.util.Optional.of")))),
+                                property(attributeToStringEquals(NODE__NAME, "java.util.Optional.of"))),
                         property(nElements(CALL_EXPRESSION__ARGUMENTS, 1)),
                         related(nthElement(CALL_EXPRESSION__ARGUMENTS, 0), Expression.class, ARGUMENT)));
             }
@@ -837,7 +836,9 @@ public class TransformationRepository {
                         related1ToN(CALL_EXPRESSION__INVOKES, Method.class, METHOD_DECLARATION,
                                 property(attributeToStringEquals(METHOD_DECLARATION__LOCAL_NAME, "get")),
                                 related(METHOD_DECLARATION__RECORD_DECLARATION, Record.class, OPTIONAL_CLASS,
-                                        property(attributeToStringStartsWith(RECORD_DECLARATION__NAME, "java.util.Optional")))),
+                                        // the name of a parameterized record includes its type arguments
+                                        property(or(attributeToStringEquals(RECORD_DECLARATION__NAME, "java.util.Optional"),
+                                                attributeToStringStartsWith(RECORD_DECLARATION__NAME, "java.util.Optional<"))))),
                         property(nElements(CALL_EXPRESSION__ARGUMENTS, 0))));
             }
         }.build();

@@ -444,6 +444,15 @@ public class CreateTransformTest extends AbstractJavaCpgLanguageTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"class Example { static void test() { Optional.of(1); } } class Optional { static void of(int value) {} }",
+            "import java.util.OptionalBox; class Example { static void test(OptionalBox box) { box.get(); } }"})
+    void optionalRemovalKeepsCallsOfOtherClasses(String source) throws Exception {
+        var graph = translate(source, removeOptionalOfCall, removeOptionalGetCall);
+
+        assertEquals(1, callsIn(testFunction(graph)).size());
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"&&", "||"})
     void optionalRemovalPreservesShortCircuitBranches(String operator) throws Exception {
         var expression = assertBranches(
