@@ -29,6 +29,7 @@ import de.jplag.TokenType;
 import de.jplag.analysis.Correspondence;
 import de.jplag.analysis.attribution.methods.CappedRunGrowth;
 import de.jplag.analysis.attribution.methods.DirectAttribution;
+import de.jplag.analysis.attribution.methods.DirectAttributionWithMoves;
 import de.jplag.analysis.attribution.methods.LastEntry;
 import de.jplag.analysis.attribution.methods.ReplayAblation;
 import de.jplag.analysis.attribution.methods.SelectionGain;
@@ -146,6 +147,21 @@ class RecordedRunAttributionTest {
         var trace = trace(List.of(a, b, retyped, end), change(FIRST, a, b, c, end));
 
         assertEquals(Set.of(FIRST), new DirectAttribution().attribute(trace).normalizationsFor(pairC));
+    }
+
+    @Test
+    void directAttributionWithMovesNamesTheNormalizationThatMovedAToken() {
+        var trace = trace(List.of(a, b, c, end), change(FIRST, c, a, b, end));
+
+        assertEquals(Set.of(FIRST), new DirectAttributionWithMoves().attribute(trace).normalizationsFor(pairC));
+        assertEquals(Set.of(), new DirectAttribution().attribute(trace).normalizationsFor(pairC));
+    }
+
+    @Test
+    void directAttributionWithMovesDoesNotNameATokenThatOnlyShiftsBecauseAnotherWasInserted() {
+        var trace = trace(List.of(a, b, c, end), change(FIRST, x, a, b, c, end));
+
+        assertEquals(Set.of(), new DirectAttributionWithMoves().attribute(trace).normalizationsFor(pairA));
     }
 
     @Test

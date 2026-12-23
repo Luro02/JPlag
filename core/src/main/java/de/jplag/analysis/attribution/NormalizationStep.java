@@ -1,15 +1,20 @@
 package de.jplag.analysis.attribution;
 
 import de.jplag.Normalization;
+import de.jplag.Token;
 import de.jplag.analysis.ComparisonCheckpoint;
 import de.jplag.analysis.Correspondence;
+import de.jplag.analysis.delta.Delta;
 
 /**
  * One normalization together with the state of the comparison directly before and after it.
  * @param before the state of the comparison before the normalization ran
  * @param after the state of the comparison after the normalization ran
+ * @param leftEdits the edits that turn the left submission's stream before the normalization into the stream after it,
+ * applied in order; each edit refers to the stream left by the edits before it
+ * @param rightEdits the same for the right submission
  */
-public record NormalizationStep(ComparisonCheckpoint before, ComparisonCheckpoint after) {
+public record NormalizationStep(ComparisonCheckpoint before, ComparisonCheckpoint after, Delta<Token> leftEdits, Delta<Token> rightEdits) {
     /**
      * Returns the normalization that this step describes.
      * @return the normalization that ran between the two states

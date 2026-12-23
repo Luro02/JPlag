@@ -10,6 +10,7 @@ import de.jplag.JPlagComparison;
 import de.jplag.Normalization;
 import de.jplag.analysis.CheckpointComparison;
 import de.jplag.analysis.Correspondence;
+import de.jplag.analysis.history.NormalizationHistory.Step;
 import de.jplag.options.JPlagOptions;
 
 /**
@@ -43,7 +44,7 @@ final class CheckpointTrace implements MatchingTrace {
         if (steps == null && rejection == null) {
             try {
                 recordedRun = new CheckpointComparison(comparison, options);
-                steps = stepsOf(recordedRun);
+                steps = stepsOf(recordedRun, comparison);
             } catch (IllegalArgumentException exception) {
                 rejection = exception;
             }
@@ -74,10 +75,16 @@ final class CheckpointTrace implements MatchingTrace {
         return configurations.isMatchedWith(comparison, pair, normalizations);
     }
 
-    private static List<NormalizationStep> stepsOf(CheckpointComparison checkpoints) {
+    private static List<NormalizationStep> stepsOf(CheckpointComparison checkpoints, JPlagComparison comparison) {
+        // The histories exist, because CheckpointComparison has already read them. Each history lists its steps in the
+        // same order as the checkpoints.
+        List<Step> leftSteps = comparison.firstSubmission().getNormalizationHistory().orElseThrow().steps();
+        List<Step> rightSteps = comparison.secondSubmission().getNormalizationHistory().orElseThrow().steps();
+
         List<NormalizationStep> steps = new ArrayList<>();
         for (int index = 1; index <= checkpoints.normalizationCount(); index++) {
-            steps.add(new NormalizationStep(checkpoints.checkpoint(index - 1), checkpoints.checkpoint(index)));
+            steps.add(new NormalizationStep(checkpoints.checkpoint(index - 1), checkpoints.checkpoint(index), leftSteps.get(index - 1).delta(),
+                    rightSteps.get(index - 1).delta()));
         }
         return steps;
     }

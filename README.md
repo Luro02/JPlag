@@ -196,9 +196,10 @@ Normalization Analysis
                         Method of the normalization analysis that names the
                           normalizations responsible for matched tokens, one
                           of: capped-run-growth, direct-attribution,
-                          last-entry, leave-one-out,
-                          leave-one-out-or-last-entry, replay-ablation,
-                          selection-gain (default: selection-gain).
+                          direct-attribution-with-moves, last-entry,
+                          leave-one-out, leave-one-out-or-last-entry,
+                          replay-ablation, selection-gain (default:
+                          selection-gain).
       --normalization-analysis
                         Run with optional normalizations disabled and enabled;
                           report the enabled configuration.

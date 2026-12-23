@@ -6,16 +6,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import de.jplag.Normalization;
-import de.jplag.SharedTokenType;
 import de.jplag.Token;
-import de.jplag.TokenType;
-import de.jplag.analysis.ComparisonCheckpoint;
 import de.jplag.analysis.attribution.AttributionMethod;
 import de.jplag.analysis.attribution.AttributionResult;
 import de.jplag.analysis.attribution.MatchingTrace;
 import de.jplag.analysis.attribution.NormalizationStep;
+import de.jplag.analysis.delta.Delta;
+import de.jplag.analysis.delta.operators.Delete;
+import de.jplag.analysis.delta.operators.Edit;
+import de.jplag.analysis.delta.operators.Move;
 
 import com.google.auto.service.AutoService;
 
@@ -28,8 +30,23 @@ import com.google.auto.service.AutoService;
 public final class DirectAttribution implements AttributionMethod {
     @Override
     public AttributionResult attribute(MatchingTrace trace) {
-        Map<String, Set<Normalization>> left = normalizationsByToken(trace.steps(), ComparisonCheckpoint::leftTokens);
-        Map<String, Set<Normalization>> right = normalizationsByToken(trace.steps(), ComparisonCheckpoint::rightTokens);
+        return attribute(trace, edit -> !(edit instanceof Move<Token>));
+    }
+
+    /**
+     * Names, for each token pair, the normalizations whose recorded edits added or changed one of its two tokens. The
+     * predicate decides which edits name their normalization. An edit that it rejects is still applied to the token stream,
+     * so later edits see its effect. Deletions are always applied and never passed to the predicate; they forget the
+     * deleted tokens.
+     * @param trace the evidence about the comparison
+     * @param counts tells which edits name their normalization
+     * @return the attribution of the comparison's matched pairs
+     */
+    static AttributionResult attribute(MatchingTrace trace, Predicate<? super Edit<Token>> counts) {
+        Map<String, Set<Normalization>> left = normalizationsByToken(trace.steps(), step -> step.before().leftTokens(), NormalizationStep::leftEdits,
+                counts);
+        Map<String, Set<Normalization>> right = normalizationsByToken(trace.steps(), step -> step.before().rightTokens(),
+                NormalizationStep::rightEdits, counts);
 
         return pair -> {
             Set<Normalization> result = new HashSet<>(left.getOrDefault(pair.leftId(), Set.of()));
@@ -39,37 +56,35 @@ public final class DirectAttribution implements AttributionMethod {
         };
     }
 
-    // Maps the identity of each token of one submission to the normalizations that added or retyped it.
-    private static Map<String, Set<Normalization>> normalizationsByToken(List<NormalizationStep> steps,
-            Function<? super ComparisonCheckpoint, ? extends List<Token>> submission) {
+    // Maps the identity of each token of one submission to the normalizations whose counted edits touched it.
+    private static Map<String, Set<Normalization>> normalizationsByToken(List<? extends NormalizationStep> steps,
+            Function<? super NormalizationStep, ? extends List<Token>> tokensBefore,
+            Function<? super NormalizationStep, ? extends Delta<Token>> edits, Predicate<? super Edit<Token>> counts) {
         Map<String, Set<Normalization>> result = new HashMap<>();
 
         for (NormalizationStep step : steps) {
-            Map<String, TokenType> before = typesByIdentity(submission.apply(step.before()));
-            Map<String, TokenType> after = typesByIdentity(submission.apply(step.after()));
-
-            // Forget removed tokens, so that only what happens after they are added again counts.
-            result.keySet().retainAll(after.keySet());
-            after.forEach((identity, type) -> {
-                // An added token has no type before, so it differs as well.
-                if (!type.equals(before.get(identity))) {
-                    result.computeIfAbsent(identity, _ -> new HashSet<>()).add(step.normalization());
-                }
-            });
+            recordEdits(result, step.normalization(), tokensBefore.apply(step), edits.apply(step).edits(), counts);
         }
 
         return result;
     }
 
-    private static Map<String, TokenType> typesByIdentity(List<? extends Token> tokens) {
-        Map<String, TokenType> result = new HashMap<>();
+    // Each edit refers to the stream left by the edits before it, so the stream advances with every edit, also with the
+    // edits that do not count.
+    private static void recordEdits(Map<String, Set<Normalization>> result, Normalization normalization, List<? extends Token> tokensBefore,
+            List<? extends Edit<Token>> edits, Predicate<? super Edit<Token>> counts) {
+        List<? extends Token> current = tokensBefore;
 
-        for (Token token : tokens) {
-            if (token.getType() != SharedTokenType.FILE_END) {
-                result.put(token.identity(), token.getType());
+        for (Edit<Token> edit : edits) {
+            List<String> affected = edit.affected(current).stream().map(Token::identity).toList();
+
+            if (edit instanceof Delete<Token>) {
+                affected.forEach(result::remove);
+            } else if (counts.test(edit)) {
+                affected.forEach(identity -> result.computeIfAbsent(identity, _ -> new HashSet<>()).add(normalization));
             }
-        }
 
-        return result;
+            current = new Delta<>(List.of(edit)).apply(current);
+        }
     }
 }
