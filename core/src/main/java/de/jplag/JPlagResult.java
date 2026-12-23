@@ -3,9 +3,12 @@ package de.jplag;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.ToDoubleFunction;
 
+import de.jplag.analysis.Correspondence;
 import de.jplag.analysis.NormalizationSnapshot;
 import de.jplag.clustering.ClusteringResult;
 import de.jplag.options.JPlagOptions;
@@ -34,6 +37,8 @@ public class JPlagResult {
 
     private NormalizationSnapshot normalizationAnalysis;
 
+    private Map<JPlagComparison, Map<Correspondence, Set<Normalization>>> attributions;
+
     private static final int SIMILARITY_DISTRIBUTION_SIZE = 100;
 
     /**
@@ -53,6 +58,7 @@ public class JPlagResult {
         this.comparisonDurationInMillis = comparisonDurationInMillis;
         this.options = options;
         similarityDistribution = calculateSimilarityDistribution(comparisons);
+        attributions = Map.of();
     }
 
     /**
@@ -69,6 +75,26 @@ public class JPlagResult {
      */
     public void setNormalizationAnalysis(NormalizationSnapshot normalizationAnalysis) {
         this.normalizationAnalysis = normalizationAnalysis;
+    }
+
+    /**
+     * Returns which normalizations are responsible for each matched token pair of a comparison, as decided by the chosen
+     * attribution method. A pair mapped to an empty set is attributed to no normalization. A matched pair without an entry
+     * could not be attributed.
+     * @param comparison a comparison of this result. Its first submission is on the left of each pair.
+     * @return the normalizations per pair. Empty if the comparison was not attributed, because normalization analysis is
+     * disabled, base code or match merging is enabled, or the comparison is not among those shown in the report
+     */
+    public Map<Correspondence, Set<Normalization>> getAttribution(JPlagComparison comparison) {
+        return attributions.getOrDefault(comparison, Map.of());
+    }
+
+    /**
+     * Attaches the attribution of comparisons, see {@link #getAttribution(JPlagComparison)}.
+     * @param attributions the normalizations per matched pair, for each attributed comparison
+     */
+    public void setAttributions(Map<JPlagComparison, Map<Correspondence, Set<Normalization>>> attributions) {
+        this.attributions = attributions;
     }
 
     /**
