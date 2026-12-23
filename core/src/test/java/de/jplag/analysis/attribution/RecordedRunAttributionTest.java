@@ -13,12 +13,15 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
 
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
+import de.jplag.JPlagComparison;
 import de.jplag.Normalization;
 import de.jplag.Submission;
 import de.jplag.Token;
@@ -125,6 +128,30 @@ class RecordedRunAttributionTest {
     }
 
     @Test
+    void directAttributionNamesNothingForAPairThatIsMatchedOnlyBecauseATokenWasRemoved() {
+        var trace = trace(List.of(a, x, b, c, end), change(FIRST, a, b, c, end));
+
+        assertEquals(Set.of(FIRST), new SelectionGain().attribute(trace).normalizationsFor(pairA));
+        assertEquals(Set.of(), new DirectAttribution().attribute(trace).normalizationsFor(pairA));
+    }
+
+    @Test
+    void directAttributionMatchesTheUnionOfNormalizationEffectsOfBothSubmissions() {
+        var retyped = token("c", J_YIELD);
+        var comparison = compare(List.of(a, b, retyped, end), other, List.of(a, b, c, end), change(FIRST, a, b, c, end));
+        var result = new DirectAttribution().attribute(new CheckpointTrace(comparison, options));
+        Map<String, List<Normalization>> leftEffects = comparison.firstSubmission().getNormalizationEffects();
+        Map<String, List<Normalization>> rightEffects = comparison.secondSubmission().getNormalizationEffects();
+
+        assertEquals(Set.of(FIRST), result.normalizationsFor(pairC));
+        for (Correspondence pair : Correspondence.fromComparison(comparison)) {
+            Set<Normalization> expected = new HashSet<>(leftEffects.getOrDefault(pair.leftId(), List.of()));
+            expected.addAll(rightEffects.getOrDefault(pair.rightId(), List.of()));
+            assertEquals(expected, result.normalizationsFor(pair));
+        }
+    }
+
+    @Test
     void rejectedHistoryMakesStepsUnavailable() {
         // The history ends with a different stream than the one that was compared.
         var trace = trace(List.of(a, b, c, end), other, List.of(a, b, c, end), change(FIRST, a, b, x, end));
@@ -157,6 +184,10 @@ class RecordedRunAttributionTest {
      * Compares two submissions and records a history for both. The changes only affect the left submission.
      */
     private MatchingTrace trace(List<Token> baseline, List<Token> right, List<Token> compared, Change... changes) {
+        return new CheckpointTrace(compare(baseline, right, compared, changes), options);
+    }
+
+    private JPlagComparison compare(List<Token> baseline, List<Token> right, List<Token> compared, Change... changes) {
         var leftRecorder = new DeltaRecorder();
         var rightRecorder = new DeltaRecorder();
         leftRecorder.initialize(() -> baseline);
@@ -169,8 +200,7 @@ class RecordedRunAttributionTest {
         Submission leftSubmission = submissionWith("left", compared, leftRecorder.complete());
         Submission rightSubmission = submissionWith("right", right, rightRecorder.complete());
         var mapper = new TokenSequenceMapper(leftSubmission, rightSubmission);
-        var comparison = new GreedyStringTiling(options, mapper).compare(leftSubmission, rightSubmission);
-        return new CheckpointTrace(comparison, options);
+        return new GreedyStringTiling(options, mapper).compare(leftSubmission, rightSubmission);
     }
 
     private static Submission submissionWith(String name, List<Token> tokens, NormalizationHistory history) {
