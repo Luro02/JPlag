@@ -1,11 +1,17 @@
 package de.jplag.analysis.history;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import de.jplag.Normalization;
 import de.jplag.Token;
 import de.jplag.analysis.delta.Delta;
+import de.jplag.analysis.delta.operators.Edit;
 
 /**
  * Token history for one submission parse.
@@ -57,5 +63,69 @@ public record NormalizationHistory(List<Token> baseline, List<Step> steps) {
         }
 
         return List.copyOf(checkpoints);
+    }
+
+    /**
+     * Replays the history while ignoring the edits of one normalization.
+     * @param normalization the normalization whose edits are ignored
+     * @return the resulting token stream
+     */
+    public List<Token> tokensWithout(Normalization normalization) {
+        // The positions of an edit refer to the recorded stream, so that one advances with every edit, also with the ignored
+        // ones.
+        List<Token> recorded = baseline;
+        List<String> order = identitiesOf(baseline);
+        Map<String, Token> replayedTokens = new HashMap<>(byIdentity(baseline));
+
+        for (Step step : steps) {
+            boolean ignored = step.normalization().equals(normalization);
+
+            for (Edit<Token> edit : step.delta().edits()) {
+                List<Token> next = new Delta<>(List.of(edit)).apply(recorded);
+
+                if (!ignored) {
+                    replayEdit(edit, recorded, next, order, replayedTokens);
+                }
+                recorded = next;
+            }
+        }
+
+        return order.stream().map(replayedTokens::get).toList();
+    }
+
+    private static void replayEdit(Edit<Token> edit, List<? extends Token> recorded, List<Token> next, List<String> order,
+            Map<String, Token> replayedTokens) {
+        Map<String, Token> recordedTokens = byIdentity(recorded);
+
+        // Recorded tokens which the replay lacks were inserted by the ignored normalization and must not come back.
+        List<String> affected = identitiesOf(edit.affected(recorded));
+        affected.removeIf(identity -> recordedTokens.containsKey(identity) && !order.contains(identity));
+        order.removeAll(affected);
+
+        // Only inserted and updated tokens are new objects. A moved one may carry an update of the ignored normalization.
+        for (Token token : next) {
+            if (recordedTokens.get(token.identity()) != token) {
+                replayedTokens.put(token.identity(), token);
+            }
+        }
+
+        // The tokens go behind the closest preceding one which the replay has, or to the start.
+        List<String> nextOrder = identitiesOf(next);
+        List<String> placed = new ArrayList<>(nextOrder);
+        placed.retainAll(affected);
+        if (!placed.isEmpty()) {
+            List<String> preceding = nextOrder.subList(0, nextOrder.indexOf(placed.getFirst()));
+            preceding.retainAll(new HashSet<>(order));
+            int position = preceding.isEmpty() ? 0 : order.indexOf(preceding.getLast()) + 1;
+            order.addAll(position, placed);
+        }
+    }
+
+    private static List<String> identitiesOf(List<? extends Token> tokens) {
+        return tokens.stream().map(Token::identity).collect(Collectors.toCollection(ArrayList::new));
+    }
+
+    private static Map<String, Token> byIdentity(List<? extends Token> tokens) {
+        return tokens.stream().collect(Collectors.toMap(Token::identity, Function.identity()));
     }
 }

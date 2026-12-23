@@ -28,4 +28,9 @@ public record Insert<T>(int position, SequencedCollection<? extends T> elements)
 
         elements = List.copyOf(elements);
     }
+
+    @Override
+    public List<? extends T> affected(List<? extends T> sequence) {
+        return List.copyOf(elements);
+    }
 }

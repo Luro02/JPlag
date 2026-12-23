@@ -144,6 +144,16 @@ class RecordedRunAttributionTest {
     }
 
     @Test
+    void replayAblationRejectsAStreamWhichLosesItsEnd() {
+        var newEnd = token("newEnd", FILE_END);
+        var trace = trace(List.of(a, b, c, end), change(FIRST, a, b, c, end, newEnd), change(SECOND, a, b, c, newEnd));
+        var result = new ReplayAblation().attribute(trace);
+
+        // Without the first step, the second one deletes the only end of the file.
+        assertThrows(IllegalArgumentException.class, () -> result.normalizationsFor(pairA));
+    }
+
+    @Test
     void rejectedHistoryMakesStepsUnavailable() {
         // The history ends with a different stream than the one that was compared.
         var trace = trace(List.of(a, b, c, end), other, List.of(a, b, c, end), change(FIRST, a, b, x, end));

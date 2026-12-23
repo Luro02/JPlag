@@ -53,6 +53,29 @@ class LeaveOneOutTest {
         assertEquals(Set.of(X), result.normalizationsFor(pair("left", 0, "right", 0)));
     }
 
+    @Test
+    void replayAblationNamesBothRemovalsWithoutParsingTheSubmissionsAgain() throws ExitException {
+        var run = new SymbolRun(Map.of("left", "AXBYC", "right", "ABC"));
+        var trace = run.traces(run.compare("left", "right")).getFirst();
+        var pair = pair("left", 0, "right", 0);
+
+        assertEquals(Set.of(X, Y), new ReplayAblation().attribute(trace).normalizationsFor(pair));
+        // Only the compared run has parsed the two submissions.
+        assertEquals(2, run.parsed.size());
+    }
+
+    @Test
+    void replayAblationNamesTheNormalizationWhoseRecordedChangeTheMatchNeeds() throws ExitException {
+        var run = new SymbolRun(Map.of("left", "AXBC", "right", "ABC"));
+        run.normalizations = List.of(X, ALIAS_X);
+        var trace = run.traces(run.compare("left", "right")).getFirst();
+        var pair = pair("left", 0, "right", 0);
+
+        // X removed the token, so its alias recorded no change. A new parse without X would still remove it.
+        assertEquals(Set.of(X), new ReplayAblation().attribute(trace).normalizationsFor(pair));
+        assertEquals(Set.of(), new LeaveOneOut().attribute(trace).normalizationsFor(pair));
+    }
+
     private static Submission withoutHistory(Submission submission) {
         return submission.copyWithTokens(submission.getTokenList());
     }

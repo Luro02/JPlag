@@ -39,6 +39,15 @@ public interface MatchingTrace {
     }
 
     /**
+     * Tells whether a pair is still matched when the replay ignores the recorded edits of one normalization.
+     * @param pair a token pair of the original comparison
+     * @param normalization a normalization of the recorded run
+     * @return whether the pair is matched without the recorded edits of this normalization
+     * @throws AttributionUnavailableException if the recorded run cannot be computed
+     */
+    boolean isMatchedWithoutEditsOf(Correspondence pair, Normalization normalization);
+
+    /**
      * @return the normalizations enabled for the compared submissions, in the order in which they are configured
      */
     List<Normalization> enabledNormalizations();

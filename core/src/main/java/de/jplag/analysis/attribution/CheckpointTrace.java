@@ -1,7 +1,9 @@
 package de.jplag.analysis.attribution;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import de.jplag.JPlagComparison;
@@ -17,7 +19,9 @@ final class CheckpointTrace implements MatchingTrace {
     private final JPlagComparison comparison;
     private final JPlagOptions options;
     private final ConfigurationComparisons configurations;
+    private final Map<Normalization, Set<Correspondence>> selectionsWithout;
 
+    private CheckpointComparison recordedRun;
     private List<NormalizationStep> steps;
     private IllegalArgumentException rejection;
 
@@ -25,6 +29,7 @@ final class CheckpointTrace implements MatchingTrace {
         this.comparison = comparison;
         this.options = options;
         this.configurations = configurations;
+        this.selectionsWithout = new HashMap<>();
     }
 
     @Override
@@ -37,7 +42,8 @@ final class CheckpointTrace implements MatchingTrace {
         // A rejection is remembered, so that the histories are not replayed again for every pair.
         if (steps == null && rejection == null) {
             try {
-                steps = stepsOf(new CheckpointComparison(comparison, options));
+                recordedRun = new CheckpointComparison(comparison, options);
+                steps = stepsOf(recordedRun);
             } catch (IllegalArgumentException exception) {
                 rejection = exception;
             }
@@ -48,6 +54,14 @@ final class CheckpointTrace implements MatchingTrace {
         }
 
         return steps;
+    }
+
+    @Override
+    public boolean isMatchedWithoutEditsOf(Correspondence pair, Normalization normalization) {
+        // Throws if there is no recorded run to replay.
+        steps();
+
+        return selectionsWithout.computeIfAbsent(normalization, recordedRun::selectionWithout).contains(pair);
     }
 
     @Override

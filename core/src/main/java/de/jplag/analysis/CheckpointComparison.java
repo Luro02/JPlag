@@ -9,8 +9,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import de.jplag.JPlagComparison;
+import de.jplag.Normalization;
 import de.jplag.Submission;
 import de.jplag.Token;
+import de.jplag.analysis.history.NormalizationHistory;
 import de.jplag.analysis.history.NormalizationHistory.Checkpoint;
 import de.jplag.comparison.GreedyStringTiling;
 import de.jplag.comparison.TokenSequenceMapper;
@@ -80,9 +82,7 @@ public final class CheckpointComparison {
     // TODO: The unpacking of history from submission then repacking feels redundant
 
     private static List<Checkpoint> checkpointsFor(Submission submission) {
-        var history = submission.getNormalizationHistory()
-                .orElseThrow(() -> new IllegalArgumentException("Normalization History is required for checkpoint comparison"));
-        var checkpoints = history.checkpoints();
+        var checkpoints = historyOf(submission).checkpoints();
 
         List<Token> production = submission.getTokenList();
         List<Token> replay = checkpoints.getLast().tokens();
@@ -98,15 +98,23 @@ public final class CheckpointComparison {
             }
         }
 
-        // GST stops extending a match at an excluded token without checking the array bounds.
         for (Checkpoint checkpoint : checkpoints) {
-            var tokens = checkpoint.tokens();
-            if (tokens.isEmpty() || !tokens.getLast().getType().isExcludedFromMatching()) {
-                throw new IllegalArgumentException("Checkpoint lacks a terminating excluded token");
-            }
+            requireTerminatingToken(checkpoint.tokens());
         }
 
         return checkpoints;
+    }
+
+    private static NormalizationHistory historyOf(Submission submission) {
+        return submission.getNormalizationHistory()
+                .orElseThrow(() -> new IllegalArgumentException("Normalization History is required for checkpoint comparison"));
+    }
+
+    // GST stops extending a match at an excluded token without checking the array bounds.
+    private static void requireTerminatingToken(List<? extends Token> tokens) {
+        if (tokens.isEmpty() || !tokens.getLast().getType().isExcludedFromMatching()) {
+            throw new IllegalArgumentException("Token stream lacks a terminating excluded token");
+        }
     }
 
     /**
@@ -134,6 +142,30 @@ public final class CheckpointComparison {
     public JPlagComparison compareAt(int completedNormalizations) {
         var checkpoint = checkpoint(completedNormalizations);
         return replay(checkpoint.leftTokens(), checkpoint.rightTokens()).comparison();
+    }
+
+    /**
+     * Repeats the comparison without the recorded edits of one normalization.
+     * @param normalization the normalization whose edits are left out
+     * @return the token pairs matched then
+     */
+    public Set<Correspondence> selectionWithout(Normalization normalization) {
+        var leftHistory = historyOf(production.firstSubmission());
+        var rightHistory = historyOf(production.secondSubmission());
+        // Without any recorded edit, the streams and therefore the matches stay as they are.
+        if (!hasEdits(leftHistory, normalization) && !hasEdits(rightHistory, normalization)) {
+            return checkpoints.getLast().selection().get();
+        }
+
+        var left = leftHistory.tokensWithout(normalization);
+        var right = rightHistory.tokensWithout(normalization);
+        requireTerminatingToken(left);
+        requireTerminatingToken(right);
+        return replay(left, right).selection();
+    }
+
+    private static boolean hasEdits(NormalizationHistory history, Normalization normalization) {
+        return history.steps().stream().anyMatch(step -> step.normalization().equals(normalization) && !step.delta().isEmpty());
     }
 
     private Replay replay(List<Token> leftTokens, List<Token> rightTokens) {

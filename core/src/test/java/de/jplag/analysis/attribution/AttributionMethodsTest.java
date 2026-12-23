@@ -14,7 +14,7 @@ class AttributionMethodsTest {
         AttributionMethods.available().forEach((identifier, method) -> classes.put(identifier, method.getClass()));
 
         assertEquals(Map.of("capped-run-growth", CappedRunGrowth.class, "direct-attribution", DirectAttribution.class, "last-entry", LastEntry.class,
-                "leave-one-out", LeaveOneOut.class, "leave-one-out-or-last-entry", LeaveOneOutOrLastEntry.class, "selection-gain",
-                SelectionGain.class), classes);
+                "leave-one-out", LeaveOneOut.class, "leave-one-out-or-last-entry", LeaveOneOutOrLastEntry.class, "replay-ablation",
+                ReplayAblation.class, "selection-gain", SelectionGain.class), classes);
     }
 }

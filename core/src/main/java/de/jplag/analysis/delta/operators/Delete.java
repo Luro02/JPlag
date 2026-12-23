@@ -1,5 +1,7 @@
 package de.jplag.analysis.delta.operators;
 
+import java.util.List;
+
 import de.jplag.analysis.delta.Range;
 
 /**
@@ -17,5 +19,10 @@ public record Delete<T>(Range range) implements Edit<T> {
         if (range.isEmpty()) {
             throw new IllegalArgumentException("Delete range '%s' must not be empty".formatted(range));
         }
+    }
+
+    @Override
+    public List<? extends T> affected(List<? extends T> sequence) {
+        return range.subList(sequence);
     }
 }
