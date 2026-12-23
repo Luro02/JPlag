@@ -82,6 +82,20 @@ class RecordedRunAttributionTest {
     }
 
     @Test
+    void lastEntryNamesOnlyTheLastGainOfAPairThatIsLostAndRegained() {
+        var trace = trace(List.of(a, b, x, c, end), change(FIRST, a, b, c, end), change(SECOND, a, b, y, c, end), change(THIRD, a, b, c, end));
+
+        assertEquals(Set.of(THIRD), new LastEntry().attribute(trace).normalizationsFor(pairA));
+    }
+
+    @Test
+    void lastEntryNamesNothingForAPairThatIsMatchedSinceTheBaseline() {
+        var trace = trace(List.of(a, b, c, end), change(FIRST, a, b, c, end));
+
+        assertEquals(Set.of(), new LastEntry().attribute(trace).normalizationsFor(pairA));
+    }
+
+    @Test
     void cappedRunGrowthIgnoresGrowthBeyondTheMinimumMatchLength() {
         var longer = List.of(a, b, c, y, end);
         var otherLonger = List.of(other.get(0), other.get(1), other.get(2), token("y'", J_THROW), other.get(3));

@@ -8,6 +8,6 @@ package de.jplag.analysis.attribution;
 public final class SelectionGain implements AttributionMethod {
     @Override
     public AttributionResult attribute(MatchingTrace trace) {
-        return pair -> trace.normalizationsWhere(step -> !step.before().matches(pair) && step.after().matches(pair));
+        return pair -> trace.normalizationsWhere(step -> step.gains(pair));
     }
 }

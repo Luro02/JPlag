@@ -2,6 +2,7 @@ package de.jplag.analysis.attribution;
 
 import de.jplag.Normalization;
 import de.jplag.analysis.ComparisonCheckpoint;
+import de.jplag.analysis.Correspondence;
 
 /**
  * One normalization together with the state of the comparison directly before and after it.
@@ -14,5 +15,13 @@ public record NormalizationStep(ComparisonCheckpoint before, ComparisonCheckpoin
      */
     public Normalization normalization() {
         return after.normalization();
+    }
+
+    /**
+     * @param pair a token pair of the original comparison
+     * @return whether the pair is matched after the normalization but was not before it
+     */
+    public boolean gains(Correspondence pair) {
+        return !before.matches(pair) && after.matches(pair);
     }
 }
