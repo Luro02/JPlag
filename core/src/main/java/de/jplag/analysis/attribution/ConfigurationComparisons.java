@@ -40,6 +40,8 @@ public final class ConfigurationComparisons {
     private final Map<List<Normalization>, Run> runs;
 
     /**
+     * Prepares the comparisons of a finished run for attribution. Submissions are only parsed again when a method needs a
+     * rerun.
      * @param language the language to configure for the reruns. Reruns are unavailable if it requires core normalization.
      * @param options the options of the finished run. Reruns are unavailable if they enable base code or match merging.
      * @param enabledNormalizations the normalizations enabled in the finished run, in their configured order
@@ -56,6 +58,8 @@ public final class ConfigurationComparisons {
     }
 
     /**
+     * Creates the trace that attribution methods use to examine one comparison. Traces of the same instance share their
+     * reruns.
      * @param comparison one of the comparisons to explain
      * @return a new trace of the comparison
      */

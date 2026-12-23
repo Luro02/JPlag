@@ -12,6 +12,7 @@ public final class AttributionMethods {
     }
 
     /**
+     * Loads the attribution methods that are registered as services.
      * @return all registered methods, keyed by their {@link AttributionMethod#getIdentifier() identifier}, sorted by
      * identifier
      * @throws IllegalStateException if two registered methods have the same identifier
@@ -28,6 +29,7 @@ public final class AttributionMethods {
     }
 
     /**
+     * Looks up an attribution method by its identifier.
      * @param identifier the {@link AttributionMethod#getIdentifier() identifier} of a registered method
      * @return the method with that identifier
      * @throws IllegalArgumentException if no registered method has the identifier. The message lists the available ones.

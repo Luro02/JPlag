@@ -21,16 +21,19 @@ import de.jplag.analysis.Correspondence;
  */
 public interface MatchingTrace {
     /**
+     * Returns how many token pairs in a row are needed for a match.
      * @return the number of consecutive token pairs required to form a match
      */
     int minimumMatchLength();
 
     /**
+     * Returns how the comparison changed during the recorded run, one normalization at a time.
      * @return the recorded normalizations in the order they ran, each with the states of the comparison before and after it
      */
     List<NormalizationStep> steps();
 
     /**
+     * Finds the normalizations whose recorded step meets a condition.
      * @param condition tells which steps to select
      * @return the normalizations of all recorded steps that meet the condition
      */
@@ -48,11 +51,13 @@ public interface MatchingTrace {
     boolean isMatchedWithoutEditsOf(Correspondence pair, Normalization normalization);
 
     /**
+     * Returns the normalizations that a rerun can leave out.
      * @return the normalizations enabled for the compared submissions, in the order in which they are configured
      */
     List<Normalization> enabledNormalizations();
 
     /**
+     * Checks whether a pair is still matched when only some of the normalizations are enabled. This can require a rerun.
      * @param pair a token pair of the original comparison
      * @param normalizations the normalizations to enable, a subset of {@link #enabledNormalizations()}. Only its content
      * matters, the configured order is kept.

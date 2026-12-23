@@ -11,6 +11,7 @@ import de.jplag.analysis.Correspondence;
  */
 public record NormalizationStep(ComparisonCheckpoint before, ComparisonCheckpoint after) {
     /**
+     * Returns the normalization that this step describes.
      * @return the normalization that ran between the two states
      */
     public Normalization normalization() {
@@ -18,6 +19,7 @@ public record NormalizationStep(ComparisonCheckpoint before, ComparisonCheckpoin
     }
 
     /**
+     * Checks whether the pair became matched through this normalization.
      * @param pair a token pair of the original comparison
      * @return whether the pair is matched after the normalization but was not before it
      */

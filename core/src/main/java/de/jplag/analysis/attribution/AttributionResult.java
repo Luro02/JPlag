@@ -12,6 +12,7 @@ import de.jplag.analysis.Correspondence;
 @FunctionalInterface
 public interface AttributionResult {
     /**
+     * Determines which normalizations the match of a token pair is attributed to.
      * @param pair a token pair matched by the final comparison
      * @return the normalizations responsible for the pair being matched. An empty set means that the pair is attributed to
      * no normalization, never that the attribution could not be computed.
