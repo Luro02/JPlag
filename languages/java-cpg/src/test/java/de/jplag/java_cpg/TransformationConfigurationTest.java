@@ -340,6 +340,15 @@ class TransformationConfigurationTest {
         assertFalse(tokens(language, file, true).contains(VARIABLE_DECL));
     }
 
+    @Test
+    void dfgNormalizationKeepsWritesReadOnlyByLoopCondition() throws Exception {
+        Path file = source("LoopCondition", "static int pow(int b) { int pow = 1; while (b != 0) { pow = pow * 2; b /= 2; } return pow; }");
+        var language = new JavaCpgLanguage().withNormalizations(List.of(DFG_NORMALIZATION));
+
+        assertEquals(Collections.frequency(tokens(language, file, false), ASSIGNMENT),
+                Collections.frequency(tokens(language, file, true), ASSIGNMENT));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"int unused = next(seed).state;", "int unused = next(seed).child.state;", "next(seed).state = 2;",
             "next(seed).state += 2;"})

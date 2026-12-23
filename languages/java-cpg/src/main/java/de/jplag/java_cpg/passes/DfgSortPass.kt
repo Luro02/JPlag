@@ -519,18 +519,25 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
         val seen = identitySetOf<Node>()
         val recordNode: (Node) -> Unit = { node -> if (seen.add(node)) relevantNodes.add(node) }
 
-        // block statements may have non-essential incoming dfg edges
-        worklist<Node, Unit>(essentialNodesOut.filterNot(::isBlockStatement), recordNode, { node ->
-            node.prevDFG.filter { it is Expression && it !is Block && it !in seen }
-        })
+        // A relevant loop evaluates its condition on every iteration, so the values read there are needed as well.
+        // A condition can make a statement inside an enclosing loop relevant, so repeat until nothing new is added.
+        var seeds: List<Node> = essentialNodesOut.filterNot(::isBlockStatement)
+        do {
+            // block statements may have non-essential incoming dfg edges
+            worklist(seeds, recordNode, { node ->
+                node.prevDFG.filter { it is Expression && it !is Block && it !in seen }
+            })
 
-        // block statements containing relevant nodes are relevant by extension
-        val seenParents = identitySetOf<Node>()
-        val parents = relevantNodes.mapNotNull { parentInfo[it]?.parent }.filter { seenParents.add(it) }
-        worklist(parents, recordNode, { node ->
-            val parent = parentInfo[node]?.parent
-            if (parent is Expression) listOf(parent) else emptyList()
-        })
+            // block statements containing relevant nodes are relevant by extension
+            val seenParents = identitySetOf<Node>()
+            val parents = relevantNodes.mapNotNull { parentInfo[it]?.parent }.filter { seenParents.add(it) }
+            worklist(parents, recordNode, { node ->
+                val parent = parentInfo[node]?.parent
+                if (parent is Expression) listOf(parent) else emptyList()
+            })
+
+            seeds = relevantNodes.mapNotNull(::loopCondition).filterNot { it in seen }
+        } while (seeds.isNotEmpty())
 
         return relevantNodes.sortedBy { it.location?.region }
     }
@@ -549,6 +556,13 @@ private class DfgUnitSorter(private val mutationContext: GraphMutationContext) {
         }
     }
 
+
+    private fun loopCondition(node: Node): Node? = when (node) {
+        is While -> node.condition
+        is DoWhile -> node.condition
+        is For -> node.condition
+        else -> null
+    }
 
     private fun isBlockStatement(node: Node): Boolean {
         return when (node) {
