@@ -43,6 +43,8 @@ final class SymbolRun {
     static final Normalization X = new Removal('X');
     /** Removes the Y characters. */
     static final Normalization Y = new Removal('Y');
+    /** Removes the X characters like {@link #X}, so that either one alone can complete a match. */
+    static final Normalization ALIAS_X = new Alias('X');
     private static final Map<Character, TokenType> TYPES = Map.of('A', J_ASSIGN, 'B', J_RETURN, 'C', J_BREAK, 'X', J_CONTINUE, 'Y', J_THROW);
 
     private final Map<String, String> sources;
@@ -54,6 +56,8 @@ final class SymbolRun {
     BiPredicate<String, List<Normalization>> yieldsNoTokens;
     /** Lets a later parse of a submission fail. */
     ParseCheck parseCheck;
+    /** The normalizations of the run, to be changed before the first comparison. */
+    List<Normalization> normalizations;
     private Map<String, Submission> submissions;
 
     SymbolRun(Map<String, String> sources) {
@@ -61,6 +65,7 @@ final class SymbolRun {
         // Submissions are parsed in parallel.
         this.parsed = Collections.synchronizedList(new ArrayList<>());
         this.options = new JPlagOptions(new JavaLanguage(), Set.of(), Set.of()).withMinimumTokenMatch(3);
+        this.normalizations = List.of(X, Y);
         this.yieldsNoTokens = (_, _) -> false;
         this.parseCheck = (_, _) -> {
         };
@@ -73,7 +78,7 @@ final class SymbolRun {
 
     JPlagComparison compare(String left, String right) throws ExitException {
         if (submissions == null) {
-            var language = new SymbolLanguage(this, List.of(X, Y));
+            var language = new SymbolLanguage(this, normalizations);
             var recorded = sources.keySet().stream().map(name -> new Submission(name, Path.of(name), true, List.of(Path.of(name)), language))
                     .toList();
             new SubmissionSet(recorded, null,
@@ -87,8 +92,8 @@ final class SymbolRun {
     }
 
     List<MatchingTrace> traces(JPlagComparison... comparisons) {
-        var language = new SymbolLanguage(this, List.of(X, Y));
-        var configurations = new ConfigurationComparisons(language, options.withLanguage(language), List.of(X, Y), Arrays.asList(comparisons));
+        var language = new SymbolLanguage(this, normalizations);
+        var configurations = new ConfigurationComparisons(language, options.withLanguage(language), normalizations, Arrays.asList(comparisons));
         return Arrays.stream(comparisons).map(configurations::trace).toList();
     }
 
@@ -96,6 +101,14 @@ final class SymbolRun {
         @Override
         public String name() {
             return "remove " + symbol;
+        }
+    }
+
+    // Not equal to Removal, so that both can be enabled at once.
+    private record Alias(char symbol) implements Normalization {
+        @Override
+        public String name() {
+            return "alias of remove " + symbol;
         }
     }
 
@@ -122,11 +135,15 @@ final class SymbolRun {
             return tokens(name, applied);
         }
 
+        private static boolean removes(List<Normalization> applied, char symbol) {
+            return applied.contains(new Removal(symbol)) || applied.contains(new Alias(symbol));
+        }
+
         private List<Token> tokens(String name, List<Normalization> applied) {
             String source = run.sources.get(name);
             List<Token> tokens = new ArrayList<>();
             for (int index = 0; index < source.length(); index++) {
-                if (!applied.contains(new Removal(source.charAt(index)))) {
+                if (!removes(applied, source.charAt(index))) {
                     tokens.add(token(name + index, TYPES.get(source.charAt(index))));
                 }
             }
