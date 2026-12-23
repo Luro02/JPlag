@@ -14,14 +14,14 @@ import de.jplag.Match.Tile;
  * @param endInSecond End position of the match in the second file
  * @param lengthOfFirst Length of the matched segment in the first file
  * @param lengthOfSecond Length of the matched segment in the second file
- * @param transformationsInFirst Distinct transformation names associated with matched tokens in the first file, in
- * encounter order
- * @param transformationsInSecond Distinct transformation names associated with matched tokens in the second file, in
- * encounter order
+ * @param normalizations names of the normalizations that the chosen attribution method holds responsible for matched
+ * token pairs of this match, sorted and without duplicates
+ * @param attributionIncomplete whether normalization analysis ran but at least one matched token pair could not be
+ * attributed
  * @param tiles exact token subsequences contained in the reported range
  */
 public record Match(String firstFileName, String secondFileName, CodePosition startInFirst, CodePosition endInFirst, CodePosition startInSecond,
-        CodePosition endInSecond, int lengthOfFirst, int lengthOfSecond, List<String> transformationsInFirst, List<String> transformationsInSecond,
+        CodePosition endInSecond, int lengthOfFirst, int lengthOfSecond, List<String> normalizations, boolean attributionIncomplete,
         List<Tile> tiles) {
 
     /**
@@ -37,7 +37,7 @@ public record Match(String firstFileName, String secondFileName, CodePosition st
      */
     public Match(String firstFileName, String secondFileName, CodePosition startInFirst, CodePosition endInFirst, CodePosition startInSecond,
             CodePosition endInSecond, int lengthOfFirst, int lengthOfSecond) {
-        this(firstFileName, secondFileName, startInFirst, endInFirst, startInSecond, endInSecond, lengthOfFirst, lengthOfSecond, List.of(), List.of(),
+        this(firstFileName, secondFileName, startInFirst, endInFirst, startInSecond, endInSecond, lengthOfFirst, lengthOfSecond, List.of(), false,
                 List.of());
     }
 }

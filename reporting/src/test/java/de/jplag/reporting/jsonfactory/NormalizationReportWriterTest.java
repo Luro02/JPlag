@@ -34,10 +34,12 @@ import de.jplag.JPlagComparison;
 import de.jplag.JPlagResult;
 import de.jplag.Match;
 import de.jplag.NormalizableLanguage;
+import de.jplag.Normalization;
 import de.jplag.Submission;
 import de.jplag.SubmissionSet;
 import de.jplag.Token;
 import de.jplag.TokenType;
+import de.jplag.analysis.Correspondence;
 import de.jplag.analysis.NormalizationAnalysis;
 import de.jplag.analysis.NormalizationSnapshot;
 import de.jplag.analysis.NormalizationSnapshot.CapturedRun;
@@ -263,7 +265,7 @@ class NormalizationReportWriterTest {
     }
 
     @Test
-    void exportsRecordedEffectsInTokenAndMatchTransformationLists() throws Exception {
+    void exportsRecordedEffectsInTokenTransformationLists() throws Exception {
         var first = spy(submission("first"));
         var second = submission("second");
         Path file = first.getFiles().iterator().next();
@@ -285,7 +287,7 @@ class NormalizationReportWriterTest {
         recorder.record(() -> "rewrite", () -> after);
         first.setTokenList(after);
         doReturn(Optional.of(recorder.complete())).when(first).getNormalizationHistory();
-        var reporting = result(true, List.of(new Match(0, 0, 1, 1), new Match(1, 1, 1, 1)), first, second);
+        var reporting = result(true, first, second);
         var normalized = capture(1, List.of("rewrite"), reporting);
         reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, normalized)));
 
@@ -298,10 +300,36 @@ class NormalizationReportWriterTest {
         assertEquals(rewrite, tokens.get(0).get("transformations"));
         assertTrue(tokens.get(1).get("transformations").isEmpty());
         assertEquals(rewrite, tokens.get(2).get("transformations"));
-        JsonNode matches = json(writer, "comparisons/first-second.json").get("matches");
-        assertEquals(rewrite, matches.get(0).get("transformationsInFirst"));
-        assertTrue(matches.get(0).get("transformationsInSecond").isEmpty());
-        assertTrue(matches.get(1).get("transformationsInFirst").isEmpty());
+    }
+
+    @Test
+    void exportsAttributedNormalizationsOfEachMatch() throws Exception {
+        var first = submission("first");
+        var second = submission("second");
+        for (Submission submission : List.of(first, second)) {
+            Path file = submission.getFiles().iterator().next();
+            submission.setTokenList(List.of(token(file, 1, "a"), token(file, 3, "b"), token(file, 5, "c"), token(file, 7, "d")));
+        }
+        var baseline = capture(0, List.of(), result(false, first, second));
+        var named = new Match(0, 0, 2, 2, List.of(new Match.Tile(0, 0, 2)));
+        var none = new Match(2, 2, 1, 1, List.of(new Match.Tile(2, 2, 1)));
+        var missing = new Match(3, 3, 1, 1, List.of(new Match.Tile(3, 3, 1)));
+        var reporting = result(true, List.of(named, none, missing), first, second);
+        reporting.setNormalizationAnalysis(NormalizationSnapshot.from(List.of(baseline, capture(1, List.of(), reporting))));
+        JPlagComparison comparison = reporting.getAllComparisons().getFirst();
+        Normalization sorting = () -> "SORT";
+        Normalization renaming = () -> "RENAME";
+        reporting.setAttributions(Map.of(comparison, Map.of(new Correspondence("a", "a"), Set.of(sorting), new Correspondence("b", "b"),
+                Set.of(sorting, renaming), new Correspondence("c", "c"), Set.of())));
+
+        JsonNode matches = json(export(reporting), "comparisons/first-second.json").get("matches");
+
+        assertEquals(MAPPER.valueToTree(List.of("RENAME", "SORT")), matches.get(0).get("normalizations"));
+        assertFalse(matches.get(0).get("attributionIncomplete").asBoolean());
+        assertTrue(matches.get(1).get("normalizations").isEmpty());
+        assertFalse(matches.get(1).get("attributionIncomplete").asBoolean());
+        assertTrue(matches.get(2).get("normalizations").isEmpty());
+        assertTrue(matches.get(2).get("attributionIncomplete").asBoolean());
     }
 
     @Test

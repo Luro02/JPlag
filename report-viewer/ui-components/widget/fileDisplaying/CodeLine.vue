@@ -12,7 +12,7 @@
       :key="index"
       :class="{ 'cursor-pointer': part.match }"
       :style="{ background: background(part.match) }"
-      :title="transformationTitle(part.match)"
+      :title="attributionTitle(part.match)"
       @click="matchSelected(part.match)"
       v-html="part.line"
     ></span></pre>
@@ -54,12 +54,17 @@ function matchSelected(match?: MatchInSingleFile) {
   }
 }
 
-function transformationTitle(match?: MatchInSingleFile): string | undefined {
-  const transformations = match?.transformations ?? []
-  if (transformations.length === 0) {
+function attributionTitle(match?: MatchInSingleFile): string | undefined {
+  const normalizations = match?.match.normalizations ?? []
+  const incomplete = match?.match.attributionIncomplete
+  if (normalizations.length === 0 && !incomplete) {
     return undefined
   }
-  return ['Associated transformations', ...transformations.map((name) => `• ${name}`)].join('\n')
+  const lines = ['Attributed normalizations', ...normalizations.map((name) => `• ${name}`)]
+  if (incomplete) {
+    lines.push('Some tokens could not be attributed')
+  }
+  return lines.join('\n')
 }
 
 const lineRef = ref<HTMLElement | null>(null)

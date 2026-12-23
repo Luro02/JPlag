@@ -5,6 +5,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
@@ -15,6 +17,7 @@ import de.jplag.JPlagResult;
 import de.jplag.Normalization;
 import de.jplag.Submission;
 import de.jplag.Token;
+import de.jplag.analysis.Correspondence;
 import de.jplag.options.SimilarityMetric;
 import de.jplag.reporting.reportobject.model.CodePosition;
 import de.jplag.reporting.reportobject.model.ComparisonReport;
@@ -62,18 +65,18 @@ public class ComparisonReportWriter {
     public Map<String, Map<String, String>> writeComparisonReports(JPlagResult jPlagResult) {
         int numberOfComparisons = jPlagResult.getOptions().maximumNumberOfComparisons();
         List<JPlagComparison> comparisons = jPlagResult.getComparisons(numberOfComparisons);
-        writeComparisons(comparisons);
+        writeComparisons(jPlagResult, comparisons);
         return submissionIdToComparisonFileName;
     }
 
-    private void writeComparisons(List<JPlagComparison> comparisons) {
+    private void writeComparisons(JPlagResult result, List<JPlagComparison> comparisons) {
         for (JPlagComparison comparison : comparisons) {
             String firstSubmissionId = submissionToIdFunction.apply(comparison.firstSubmission());
             String secondSubmissionId = submissionToIdFunction.apply(comparison.secondSubmission());
             String fileName = generateComparisonName(firstSubmissionId, secondSubmissionId);
             addToLookUp(firstSubmissionId, secondSubmissionId, fileName);
             var comparisonReport = new ComparisonReport(firstSubmissionId, secondSubmissionId, createSimilarityMap(comparison),
-                    convertMatchesToReportMatches(comparison), comparison.similarityOfFirst(), comparison.similarityOfSecond());
+                    convertMatchesToReportMatches(result, comparison), comparison.similarityOfFirst(), comparison.similarityOfSecond());
             resultWriter.addJsonEntry(comparisonReport, RelativePath.of(BASEPATH, fileName));
         }
     }
@@ -116,14 +119,14 @@ public class ComparisonReportWriter {
         return concatenate(firstSubmissionId, secondSubmissionId, 0);
     }
 
-    private List<Match> convertMatchesToReportMatches(JPlagComparison comparison) {
-        var firstEffects = comparison.firstSubmission().getNormalizationEffects();
-        var secondEffects = comparison.secondSubmission().getNormalizationEffects();
-        return comparison.matches().stream().map(match -> convertMatchToReportMatch(comparison, match, firstEffects, secondEffects)).toList();
+    private List<Match> convertMatchesToReportMatches(JPlagResult result, JPlagComparison comparison) {
+        var attribution = result.getAttribution(comparison);
+        boolean analyzed = result.getNormalizationAnalysis().isPresent();
+        return comparison.matches().stream().map(match -> convertMatchToReportMatch(comparison, match, attribution, analyzed)).toList();
     }
 
-    private Match convertMatchToReportMatch(JPlagComparison comparison, de.jplag.Match match, Map<String, List<Normalization>> firstEffects,
-            Map<String, List<Normalization>> secondEffects) {
+    private Match convertMatchToReportMatch(JPlagComparison comparison, de.jplag.Match match, Map<Correspondence, Set<Normalization>> attribution,
+            boolean analyzed) {
         List<Token> tokensFirst = comparison.firstSubmission().getTokenList().subList(match.startOfFirst(), match.endOfFirst() + 1);
         List<Token> tokensSecond = comparison.secondSubmission().getTokenList().subList(match.startOfSecond(), match.endOfSecond() + 1);
 
@@ -149,16 +152,24 @@ public class ComparisonReportWriter {
         CodePosition startInSecond = new CodePosition(startOfSecond.getStartLine(), startOfSecond.getStartColumn() - 1, match.startOfSecond());
         CodePosition endInSecond = new CodePosition(endOfSecond.getEndLine(), endOfSecond.getEndColumn() - 1, match.endOfSecond());
 
-        return new Match(firstFileName, secondFileName, startInFirst, endInFirst, startInSecond, endInSecond, match.lengthOfFirst(),
-                match.lengthOfSecond(), transformationNames(tokensFirst, firstEffects), transformationNames(tokensSecond, secondEffects),
-                match.tiles());
-    }
-
-    private List<String> transformationNames(List<Token> tokens, Map<String, List<Normalization>> effects) {
-        if (effects.isEmpty()) {
-            return List.of();
+        List<Token> allFirst = comparison.firstSubmission().getTokenList();
+        List<Token> allSecond = comparison.secondSubmission().getTokenList();
+        Set<String> normalizations = new TreeSet<>();
+        boolean attributionIncomplete = false;
+        for (var tile : match.tiles()) {
+            for (int offset = 0; offset < tile.length(); offset++) {
+                Token first = allFirst.get(tile.startOfFirst() + offset);
+                Token second = allSecond.get(tile.startOfSecond() + offset);
+                Set<Normalization> attributed = attribution.get(new Correspondence(first.identity(), second.identity()));
+                if (attributed == null) {
+                    attributionIncomplete = analyzed;
+                } else {
+                    attributed.forEach(normalization -> normalizations.add(normalization.name()));
+                }
+            }
         }
-        return tokens.stream().flatMap(token -> effects.getOrDefault(token.identity(), List.of()).stream()).map(Normalization::name).distinct()
-                .toList();
+
+        return new Match(firstFileName, secondFileName, startInFirst, endInFirst, startInSecond, endInSecond, match.lengthOfFirst(),
+                match.lengthOfSecond(), List.copyOf(normalizations), attributionIncomplete, match.tiles());
     }
 }
